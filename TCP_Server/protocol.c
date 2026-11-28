@@ -42,11 +42,11 @@ int protocol_process(const char *request, size_t length, Response *response)
     for (size_t i = 0; i < length; ++i) {
         unsigned char c = (unsigned char)request[i];
         if (c < 32 && c != '\t' && c != '\r' && c != '\n') {
-            return protocol_reply(response, CODE_BAD_REQUEST, "INVALID_JSON");
+            return protocol_reply(response, CODE_BAD_REQUEST, "SYNTAX_ERROR");
         }
         if (c == '\\' && i + 1 < length) {
             if (length - i >= 6 && memcmp(request + i, "\\u0000", 6) == 0) {
-                return protocol_reply(response, CODE_BAD_REQUEST, "INVALID_JSON");
+                return protocol_reply(response, CODE_BAD_REQUEST, "SYNTAX_ERROR");
             }
             ++i;
         }
@@ -54,7 +54,7 @@ int protocol_process(const char *request, size_t length, Response *response)
 
     cJSON *root = cJSON_ParseWithLengthOpts(request, length, &end, 0);
     if (root == NULL) {
-        return protocol_reply(response, CODE_BAD_REQUEST, "INVALID_JSON");
+        return protocol_reply(response, CODE_BAD_REQUEST, "SYNTAX_ERROR");
     }
     while (end < request + length &&
            (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n')) {
@@ -62,7 +62,7 @@ int protocol_process(const char *request, size_t length, Response *response)
     }
     if (end != request + length) {
         cJSON_Delete(root);
-        return protocol_reply(response, CODE_BAD_REQUEST, "INVALID_JSON");
+        return protocol_reply(response, CODE_BAD_REQUEST, "SYNTAX_ERROR");
     }
 
     cJSON *command = cJSON_GetObjectItemCaseSensitive(root, "command");
@@ -70,7 +70,7 @@ int protocol_process(const char *request, size_t length, Response *response)
     if (cJSON_IsObject(root) == 0 || cJSON_GetArraySize(root) != 2 ||
         cJSON_IsString(command) == 0 || cJSON_IsObject(data) == 0) {
         cJSON_Delete(root);
-        return protocol_reply(response, CODE_BAD_REQUEST, "INVALID_REQUEST");
+        return protocol_reply(response, CODE_BAD_REQUEST, "SYNTAX_ERROR");
     }
 
     size_t command_length = strlen(command->valuestring);
@@ -85,19 +85,20 @@ int protocol_process(const char *request, size_t length, Response *response)
     }
     if (valid == 0) {
         cJSON_Delete(root);
-        return protocol_reply(response, CODE_BAD_REQUEST, "INVALID_REQUEST");
+        return protocol_reply(response, CODE_BAD_REQUEST, "SYNTAX_ERROR");
     }
     strcpy(response->command, command->valuestring);
 
     int result;
     if (strcmp(response->command, "PING") == 0) {
         if (cJSON_GetArraySize(data) != 0) {
-            result = protocol_reply(response, CODE_BAD_REQUEST, "INVALID_REQUEST");
+            result = protocol_reply(response, CODE_BAD_REQUEST, "SYNTAX_ERROR");
         } else {
             result = protocol_reply(response, CODE_OK, "PONG");
         }
     } else {
-        result = protocol_reply(response, CODE_BAD_REQUEST, "UNKNOWN_COMMAND");
+        strcpy(response->command, "-");
+        result = protocol_reply(response, CODE_BAD_REQUEST, "SYNTAX_ERROR");
     }
     cJSON_Delete(root);
     return result;
