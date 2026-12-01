@@ -9,7 +9,7 @@ HEADERS = TCP_Server/session.h TCP_Server/protocol.h third_party/cjson/cJSON.h
 all: server client
 
 server: $(SOURCES) $(HEADERS)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(SOURCES) $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -o $@ $(SOURCES) $(LDLIBS)
 
 client: TCP_Client/client.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ TCP_Client/client.c

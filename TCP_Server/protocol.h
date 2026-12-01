@@ -7,7 +7,7 @@
 #define RESPONSE_CAPACITY 256
 
 #define CODE_OK 200
-#define CODE_BAD_REQUEST 400
+#define CODE_SYNTAX_ERROR 400
 #define CODE_INTERNAL_ERROR 500
 
 typedef struct Response {
