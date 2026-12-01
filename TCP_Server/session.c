@@ -43,7 +43,7 @@ static void write_log(FILE *log_file, const Session *session,
     int flushed = fflush(log_file);
     if (result < 0 || flushed != 0) {
         if (error_reported == 0) {
-            fputs("Cannot write server.log\n", stderr);
+            fprintf(stderr, "Cannot write server.log\n");
             error_reported = 1;
         }
         clearerr(log_file);
@@ -81,6 +81,7 @@ int session_receive(Session *session)
     ssize_t count = recv(session->socket_fd, session->input + session->input_length,
                          available, 0);
     if (count < 0) {
+        /* EINTR: recv() was interrupted by a signal; retry on the next iteration. */
         if (errno == EINTR) {
             return 0;
         } else {
@@ -107,6 +108,7 @@ int session_send(Session *session, const char *message, size_t length)
     size_t sent = 0;
     while (sent < length) {
         ssize_t count = send(session->socket_fd, message + sent, length - sent, 0);
+        /* EINTR: send() was interrupted by a signal; retry the unsent bytes. */
         if (count < 0 && errno == EINTR) {
             continue;
         }
@@ -137,9 +139,9 @@ int session_process(Session *session, FILE *log_file)
         int result;
 
         if (session->discarding != 0) {
-            result = protocol_reply(&response, CODE_BAD_REQUEST, "SYNTAX_ERROR");
+            result = protocol_reply(&response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR");
         } else if (length == 0 || session->input[i - 1] != '\r') {
-            result = protocol_reply(&response, CODE_BAD_REQUEST, "SYNTAX_ERROR");
+            result = protocol_reply(&response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR");
         } else {
             /* cJSON stores parse errors in a shared variable. */
             pthread_mutex_lock(&protocol_mutex);
@@ -172,7 +174,7 @@ int session_process(Session *session, FILE *log_file)
         (session->input_length > 0 || session->discarding != 0)) {
         Response response;
         strcpy(response.command, "-");
-        if (protocol_reply(&response, CODE_BAD_REQUEST, "SYNTAX_ERROR") < 0) {
+        if (protocol_reply(&response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR") < 0) {
             return -1;
         }
         write_log(log_file, session, &response);

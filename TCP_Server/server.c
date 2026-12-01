@@ -87,15 +87,16 @@ int main(int argc, char *argv[])
     }
     for (const char *p = argv[1]; *p != '\0'; ++p) {
         if (*p < '0' || *p > '9') {
-            fputs("Invalid port\n", stderr);
+            fprintf(stderr, "Invalid port\n");
             return EXIT_FAILURE;
         }
     }
     char *end;
+    /* Clear any old error before converting the port. */
     errno = 0;
     unsigned long port = strtoul(argv[1], &end, 10);
     if (errno != 0 || *end != '\0' || port == 0 || port > 65535) {
-        fputs("Invalid port\n", stderr);
+        fprintf(stderr, "Invalid port\n");
         return EXIT_FAILURE;
     }
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
@@ -127,7 +128,7 @@ int main(int argc, char *argv[])
     pthread_attr_t thread_attributes;
     if (pthread_attr_init(&thread_attributes) != 0 ||
         pthread_attr_setdetachstate(&thread_attributes, PTHREAD_CREATE_DETACHED) != 0) {
-        fputs("Cannot set thread attributes\n", stderr);
+        fprintf(stderr, "Cannot set thread attributes\n");
         close(listen_fd);
         fclose(log_file);
         return EXIT_FAILURE;
@@ -139,9 +140,11 @@ int main(int argc, char *argv[])
         int client_fd = accept(listen_fd, (struct sockaddr *)&address, &address_length);
         if (client_fd < 0) {
             int error = errno;
+            /* EINTR: interrupted by a signal; ECONNABORTED: pending connection aborted. */
             if (error == EINTR || error == ECONNABORTED) {
                 continue;
             }
+            /* EMFILE: process FD limit reached; ENFILE: system open-file limit reached. */
             if (error == EMFILE || error == ENFILE) {
                 /* Wait before retrying when no file descriptors are available. */
                 sleep(1);
@@ -149,6 +152,7 @@ int main(int argc, char *argv[])
             }
             errno = error;
             perror("accept");
+            /* EBADF: invalid FD; EINVAL: socket not listening or invalid arguments. */
             if (error == EBADF || error == EINVAL) {
                 break;
             }
