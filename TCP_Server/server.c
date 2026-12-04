@@ -1,4 +1,5 @@
 #include "session.h"
+#include "database.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -13,6 +14,7 @@
 
 #define BACKLOG 4096
 #define LOG_FILE "server.log"
+#define DATABASE_FILE "database/events.db"
 
 typedef struct Client {
     Session session;
@@ -113,15 +115,24 @@ int main(int argc, char *argv[])
         }
     }
 
+    sqlite3 *db = database_open(DATABASE_FILE);
+    if (db == NULL) {
+        return EXIT_FAILURE;
+    }
+    printf("Database ready: %s\n", DATABASE_FILE);
+    fflush(stdout);
+
     FILE *log_file = fopen(LOG_FILE, "a");
     if (log_file == NULL) {
         perror(LOG_FILE);
+        sqlite3_close(db);
         return EXIT_FAILURE;
     }
     int listen_fd = open_listener((unsigned short)port);
     if (listen_fd < 0) {
         perror("server startup");
         fclose(log_file);
+        sqlite3_close(db);
         return EXIT_FAILURE;
     }
 
@@ -131,6 +142,7 @@ int main(int argc, char *argv[])
         fprintf(stderr, "Cannot set thread attributes\n");
         close(listen_fd);
         fclose(log_file);
+        sqlite3_close(db);
         return EXIT_FAILURE;
     }
 
@@ -178,6 +190,7 @@ int main(int argc, char *argv[])
 
     pthread_attr_destroy(&thread_attributes);
     close(listen_fd);
+    sqlite3_close(db);
     /* Reaching here means the listener failed; the process now exits. */
     return EXIT_FAILURE;
 }
