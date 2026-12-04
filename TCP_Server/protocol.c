@@ -5,7 +5,7 @@
 #include <string.h>
 
 /**
- * @function protocol_reply: Build a response followed by CRLF.
+ * @function protocol_reply: Build a RESPONSE message followed by CRLF.
  * @param response: Response to fill; its command field is kept.
  * @param code: Numeric result code.
  * @param message: Fixed protocol message, without quotes or control characters.
@@ -16,7 +16,7 @@ int protocol_reply(Response *response, int code, const char *message)
     response->code = code;
     response->message = message;
     int count = snprintf(response->text, sizeof(response->text),
-                         "{\"code\":%d,"
+                         "{\"type\":\"RESPONSE\",\"code\":%d,"
                          "\"message\":\"%s\",\"data\":null}\r\n", code, message);
     if (count < 0 || (size_t)count >= sizeof(response->text)) {
         response->length = 0;
