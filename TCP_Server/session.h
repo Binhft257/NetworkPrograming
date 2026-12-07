@@ -2,6 +2,7 @@
 #define SESSION_H
 
 #include <netinet/in.h>
+#include <sqlite3.h>
 #include <stddef.h>
 #include <stdio.h>
 
@@ -20,7 +21,7 @@ typedef struct Session {
 void session_init(Session *session, int socket_fd,
                   const struct sockaddr_in *address);
 int session_receive(Session *session);
-int session_process(Session *session, FILE *log_file);
+int session_process(Session *session, FILE *log_file, sqlite3 *db);
 int session_send(Session *session, const char *message, size_t length);
 int session_finished(const Session *session);
 

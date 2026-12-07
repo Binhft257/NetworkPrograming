@@ -2,6 +2,7 @@
 #define PROTOCOL_H
 
 #include <stddef.h>
+#include <sqlite3.h>
 
 #define COMMAND_CAPACITY 64
 #define RESPONSE_CAPACITY 256
@@ -53,6 +54,6 @@ typedef struct Response {
 } Response;
 
 int protocol_reply(Response *response, int code, const char *message);
-int protocol_process(const char *request, size_t length, Response *response);
+int protocol_process(sqlite3 *db, const char *request, size_t length, Response *response);
 
 #endif

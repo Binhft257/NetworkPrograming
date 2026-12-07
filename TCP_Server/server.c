@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
+#include <sodium.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,6 +20,7 @@
 typedef struct Client {
     Session session;
     FILE *log_file;
+    sqlite3 *db;
 } Client;
 
 /**
@@ -33,7 +35,7 @@ static void *serve_client(void *argument)
 
     for (;;) {
         if (session_receive(session) < 0 ||
-            session_process(session, client->log_file) < 0) {
+            session_process(session, client->log_file, client->db) < 0) {
             break;
         }
 
@@ -115,6 +117,11 @@ int main(int argc, char *argv[])
         }
     }
 
+    if (sodium_init() < 0) {
+        fprintf(stderr, "Cannot initialize password hashing\n");
+        return EXIT_FAILURE;
+    }
+
     sqlite3 *db = database_open(DATABASE_FILE);
     if (db == NULL) {
         return EXIT_FAILURE;
@@ -178,6 +185,7 @@ int main(int argc, char *argv[])
         }
         session_init(&client->session, client_fd, &address);
         client->log_file = log_file;
+        client->db = db;
 
         pthread_t thread;
         int result = pthread_create(&thread, &thread_attributes, serve_client, client);
@@ -190,7 +198,6 @@ int main(int argc, char *argv[])
 
     pthread_attr_destroy(&thread_attributes);
     close(listen_fd);
-    sqlite3_close(db);
-    /* Reaching here means the listener failed; the process now exits. */
+    /* Detached workers may still use db and log_file; process exit closes them. */
     return EXIT_FAILURE;
 }
