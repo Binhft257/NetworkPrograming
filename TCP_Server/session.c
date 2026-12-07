@@ -35,9 +35,9 @@ static void write_log(FILE *log_file, const Session *session,
     }
     /* Keep each log entry together when several Client threads finish at once. */
     pthread_mutex_lock(&log_mutex);
-    int result = fprintf(log_file, "[%s]$%s:%u$%d$%s$%d$%s\n",
+    int result = fprintf(log_file, "[%s]$%s:%u$%lld$%s$%d$%s\n",
                          timestamp, ip, (unsigned int)ntohs(session->address.sin_port),
-                         session->user_id, response->command, response->code,
+                         (long long)session->user_id, response->command, response->code,
                          response->message);
     int flushed = fflush(log_file);
     if (result < 0 || flushed != 0) {
@@ -123,7 +123,7 @@ int session_send(Session *session, const char *message, size_t length)
  * @function session_process: Process complete frames and keep unfinished input.
  * @param session: Client whose input buffer may contain JSON messages.
  * @param log_file: Append log for the processing results.
- * @param db: Shared database connection for commands such as REGISTER.
+ * @param db: Shared database connection for account commands.
  * @return: 0 on success, or -1 if a response cannot be prepared or sent.
  */
 int session_process(Session *session, FILE *log_file, sqlite3 *db)
@@ -143,7 +143,8 @@ int session_process(Session *session, FILE *log_file, sqlite3 *db)
         } else if (length == 0 || session->input[i - 1] != '\r') {
             result = protocol_reply(&response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR");
         } else {
-            result = protocol_process(db, session->input + start, length - 1, &response);
+            result = protocol_process(session, db, session->input + start,
+                                      length - 1, &response);
         }
         if (result < 0) {
             result = protocol_reply(&response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR");

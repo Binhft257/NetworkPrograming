@@ -11,7 +11,7 @@
 typedef struct Session {
     int socket_fd;
     struct sockaddr_in address;
-    int user_id;                       /* -1 means not logged in */
+    sqlite3_int64 user_id;             /* -1 means not logged in */
     char input[BUFFER_CAPACITY];
     size_t input_length;
     int discarding;                    /* discard an oversized frame until LF */

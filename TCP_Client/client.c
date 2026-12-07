@@ -52,7 +52,7 @@ static void print_response(int socket_fd)
     }
 }
 
-/* Type PING or REGISTER, send the request, and print the response. */
+/* Type REGISTER, LOGIN, or LOGOUT and print the server response. */
 int main(int argc, char *argv[])
 {
     (void)argc;
@@ -79,7 +79,7 @@ int main(int argc, char *argv[])
             cJSON_Delete(request);
             break;
         }
-        if (strcmp(input, "REGISTER") == 0) {
+        if (strcmp(input, "REGISTER") == 0 || strcmp(input, "LOGIN") == 0) {
             if (read_input("Username> ", &input, &capacity) < 0) {
                 cJSON_Delete(request);
                 break;

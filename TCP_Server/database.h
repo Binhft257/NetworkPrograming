@@ -1,6 +1,7 @@
 #ifndef DATABASE_H
 #define DATABASE_H
 
+#include <stddef.h>
 #include <sqlite3.h>
 
 /* Open an existing database and enable its foreign key rules. */
@@ -11,5 +12,10 @@ sqlite3 *database_open(const char *path);
  * The caller validates input and hashes the password before calling. */
 int database_create_user(sqlite3 *db, const char *username,
                          const char *password_hash);
+
+/* Returns SQLITE_ROW when found, SQLITE_DONE when absent, or a SQLite error.
+ * Outputs are valid only on SQLITE_ROW. The hash is copied into the caller's buffer. */
+int database_find_user(sqlite3 *db, const char *username, sqlite3_int64 *user_id,
+                       char *password_hash, size_t hash_capacity);
 
 #endif
