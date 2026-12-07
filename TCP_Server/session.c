@@ -9,7 +9,6 @@
 #include <time.h>
 
 static pthread_mutex_t log_mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t protocol_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 /**
  * @function write_log: Append one result without recording request data.
@@ -124,9 +123,10 @@ int session_send(Session *session, const char *message, size_t length)
  * @function session_process: Process complete frames and keep unfinished input.
  * @param session: Client whose input buffer may contain JSON messages.
  * @param log_file: Append log for the processing results.
+ * @param db: Shared database connection for commands such as REGISTER.
  * @return: 0 on success, or -1 if a response cannot be prepared or sent.
  */
-int session_process(Session *session, FILE *log_file)
+int session_process(Session *session, FILE *log_file, sqlite3 *db)
 {
     size_t start = 0;
     for (size_t i = 0; i < session->input_length; ++i) {
@@ -143,10 +143,7 @@ int session_process(Session *session, FILE *log_file)
         } else if (length == 0 || session->input[i - 1] != '\r') {
             result = protocol_reply(&response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR");
         } else {
-            /* cJSON stores parse errors in a shared variable. */
-            pthread_mutex_lock(&protocol_mutex);
-            result = protocol_process(session->input + start, length - 1, &response);
-            pthread_mutex_unlock(&protocol_mutex);
+            result = protocol_process(db, session->input + start, length - 1, &response);
         }
         if (result < 0) {
             result = protocol_reply(&response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR");

@@ -1,9 +1,42 @@
+#include "cJSON.h"
+
 #include <arpa/inet.h>
+#include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
+/* Read a whole line; field validation is done by the server. */
+static int read_input(const char *prompt, char **input, size_t *capacity)
+{
+    printf("%s", prompt);
+    fflush(stdout);
+    if (getline(input, capacity, stdin) < 0) {
+        return -1;
+    }
+    (*input)[strcspn(*input, "\r\n")] = '\0';
+    return 0;
+}
+
+static int send_all(int socket_fd, const char *text)
+{
+    size_t length = strlen(text);
+    size_t sent = 0;
+    while (sent < length) {
+        ssize_t count = send(socket_fd, text + sent, length - sent, 0);
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        if (count <= 0) {
+            return -1;
+        }
+        sent += (size_t)count;
+    }
+    return 0;
+}
 
 /* Print one response line from the server. */
 static void print_response(int socket_fd)
@@ -19,10 +52,11 @@ static void print_response(int socket_fd)
     }
 }
 
-/* Type PING, send it to the server, and print the response. */
+/* Type PING or REGISTER, send the request, and print the response. */
 int main(int argc, char *argv[])
 {
     (void)argc;
+    signal(SIGPIPE, SIG_IGN);
     struct sockaddr_in server = {0};
     server.sin_family = AF_INET;
     server.sin_port = htons((unsigned short)atoi(argv[2]));
@@ -31,24 +65,54 @@ int main(int argc, char *argv[])
     int socket_fd = socket(AF_INET, SOCK_STREAM, 0);
     connect(socket_fd, (struct sockaddr *)&server, sizeof(server));
 
-    char command[64];
-    while (1) {
-        printf("Command> ");
-        fflush(stdout);
-        if (fgets(command, sizeof(command), stdin) == NULL) {
-            break;
-        }
-        command[strcspn(command, "\n")] = '\0';
-        if (command[0] == '\0') {
+    char *input = NULL;
+    size_t capacity = 0;
+    while (read_input("Command> ", &input, &capacity) == 0) {
+        if (input[0] == '\0') {
             break;
         }
 
-        char request[128];
-        snprintf(request, sizeof(request),
-                 "{\"command\":\"%s\",\"data\":{}}\r\n", command);
-        send(socket_fd, request, strlen(request), 0);
+        /* cJSON escapes quotes and backslashes in the typed credentials. */
+        cJSON *request = cJSON_CreateObject();
+        cJSON *data = cJSON_AddObjectToObject(request, "data");
+        if (data == NULL || cJSON_AddStringToObject(request, "command", input) == NULL) {
+            cJSON_Delete(request);
+            break;
+        }
+        if (strcmp(input, "REGISTER") == 0) {
+            if (read_input("Username> ", &input, &capacity) < 0) {
+                cJSON_Delete(request);
+                break;
+            }
+            if (cJSON_AddStringToObject(data, "username", input) == NULL) {
+                cJSON_Delete(request);
+                break;
+            }
+
+            if (read_input("Password> ", &input, &capacity) < 0) {
+                cJSON_Delete(request);
+                break;
+            }
+            if (cJSON_AddStringToObject(data, "password", input) == NULL) {
+                cJSON_Delete(request);
+                break;
+            }
+        }
+
+        char *text = cJSON_PrintUnformatted(request);
+        cJSON_Delete(request);
+        if (text == NULL) {
+            break;
+        }
+        int result = send_all(socket_fd, text);
+        free(text);
+        if (result < 0 || send_all(socket_fd, "\r\n") < 0) {
+            fprintf(stderr, "Cannot send request\n");
+            break;
+        }
         print_response(socket_fd);
     }
+    free(input);
     close(socket_fd);
     return 0;
 }
