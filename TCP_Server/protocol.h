@@ -1,6 +1,8 @@
 #ifndef PROTOCOL_H
 #define PROTOCOL_H
 
+#include "session.h"
+
 #include <stddef.h>
 #include <sqlite3.h>
 
@@ -54,6 +56,7 @@ typedef struct Response {
 } Response;
 
 int protocol_reply(Response *response, int code, const char *message);
-int protocol_process(sqlite3 *db, const char *request, size_t length, Response *response);
+int protocol_process(Session *session, sqlite3 *db, const char *request,
+                     size_t length, Response *response);
 
 #endif

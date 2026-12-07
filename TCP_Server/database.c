@@ -2,6 +2,7 @@
 
 #include <pthread.h>
 #include <stdio.h>
+#include <string.h>
 
 /* Use this lock for queries and their results on the shared connection. */
 static pthread_mutex_t database_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -61,6 +62,47 @@ int database_create_user(sqlite3 *db, const char *username,
         } else {
             /* Distinguish a duplicate username from other constraint failures. */
             result = sqlite3_extended_errcode(db);
+        }
+    }
+    sqlite3_finalize(statement);
+    pthread_mutex_unlock(&database_mutex);
+    return result;
+}
+
+/**
+ * @function database_find_user: Look up an account by its exact username.
+ * @param db: Shared connection returned by database_open.
+ * @param username: Validated, NUL-terminated username.
+ * @param user_id: Receives the account ID when found.
+ * @param password_hash: Buffer receiving a copy of the stored password hash.
+ * @param hash_capacity: Size of password_hash, including space for NUL.
+ * @return: SQLITE_ROW when found, SQLITE_DONE when absent, or a SQLite error code.
+ */
+int database_find_user(sqlite3 *db, const char *username, sqlite3_int64 *user_id,
+                       char *password_hash, size_t hash_capacity)
+{
+    const char *sql = "SELECT userId, password FROM users WHERE username = ?;";
+    sqlite3_stmt *statement = NULL;
+
+    pthread_mutex_lock(&database_mutex);
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 1, username, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+        if (result == SQLITE_ROW) {
+            const unsigned char *stored_hash = sqlite3_column_text(statement, 1);
+            int hash_length = sqlite3_column_bytes(statement, 1);
+            if (stored_hash == NULL) {
+                result = SQLITE_NOMEM;
+            } else if ((size_t)hash_length >= hash_capacity) {
+                result = SQLITE_TOOBIG;
+            } else {
+                *user_id = sqlite3_column_int64(statement, 0);
+                /* SQLite's text pointer becomes invalid after finalize. */
+                memcpy(password_hash, stored_hash, (size_t)hash_length + 1);
+            }
         }
     }
     sqlite3_finalize(statement);
