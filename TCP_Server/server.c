@@ -54,7 +54,7 @@ static void *serve_client(void *argument)
  * @param port: Local port in host byte order.
  * @return: Listening socket, or -1 on error.
  */
-static int open_listener(unsigned short port)
+static int open_listener(int port)
 {
     struct sockaddr_in address = {0};
     int reuse = 1;
@@ -135,7 +135,7 @@ int main(int argc, char *argv[])
         sqlite3_close(db);
         return EXIT_FAILURE;
     }
-    int listen_fd = open_listener((unsigned short)port);
+    int listen_fd = open_listener(port);
     if (listen_fd < 0) {
         perror("server startup");
         fclose(log_file);

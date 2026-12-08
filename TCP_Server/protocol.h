@@ -49,13 +49,14 @@
 
 typedef struct Response {
     int code;
-    char command[COMMAND_CAPACITY];
+    char request_command[COMMAND_CAPACITY];
     const char *message;
     char text[RESPONSE_CAPACITY];
     size_t length;
 } Response;
 
-int protocol_reply(Response *response, int code, const char *message);
+int protocol_reply(Response *response, int code, const char *message,
+                   const char *data_json);
 int protocol_process(Session *session, sqlite3 *db, const char *request,
                      size_t length, Response *response);
 

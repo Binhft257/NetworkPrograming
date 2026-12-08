@@ -9,9 +9,16 @@
 
 static pthread_mutex_t parse_mutex = PTHREAD_MUTEX_INITIALIZER;
 
-/* data_json is trusted JSON produced by this server, never raw user input. */
-static int reply_with_data(Response *response, int code, const char *message,
-                           const char *data_json)
+/**
+ * @function protocol_reply: Build a RESPONSE message followed by CRLF.
+ * @param response: Response to fill; its request_command field is kept.
+ * @param code: Numeric result code.
+ * @param message: Fixed protocol message, without quotes or control characters.
+ * @param data_json: Trusted server-produced JSON, or "null" for no data.
+ * @return: 0 on success, or -1 if the response does not fit.
+ */
+int protocol_reply(Response *response, int code, const char *message,
+                   const char *data_json)
 {
     response->code = code;
     response->message = message;
@@ -24,18 +31,6 @@ static int reply_with_data(Response *response, int code, const char *message,
     }
     response->length = (size_t)count;
     return 0;
-}
-
-/**
- * @function protocol_reply: Build a RESPONSE message with null data and CRLF.
- * @param response: Response to fill; its command field is kept.
- * @param code: Numeric result code.
- * @param message: Fixed protocol message, without quotes or control characters.
- * @return: 0 on success, or -1 if the response does not fit.
- */
-int protocol_reply(Response *response, int code, const char *message)
-{
-    return reply_with_data(response, code, message, "null");
 }
 
 /* REGISTER and LOGIN use the same username/password input format. */
@@ -60,7 +55,7 @@ static int register_user(sqlite3 *db, const cJSON *data, Response *response)
     const cJSON *username = cJSON_GetObjectItemCaseSensitive(data, "username");
     const cJSON *password = cJSON_GetObjectItemCaseSensitive(data, "password");
     if (valid_credentials_format(data, username, password) == 0) {
-        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR");
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
     }
 
     char password_hash[crypto_pwhash_STRBYTES];
@@ -68,18 +63,19 @@ static int register_user(sqlite3 *db, const cJSON *data, Response *response)
                          strlen(password->valuestring),
                          crypto_pwhash_OPSLIMIT_INTERACTIVE,
                          crypto_pwhash_MEMLIMIT_INTERACTIVE) != 0) {
-        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR");
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
     }
 
     int result = database_create_user(db, username->valuestring, password_hash);
     if (result == SQLITE_CONSTRAINT_UNIQUE) {
-        return protocol_reply(response, CODE_USERNAME_ALREADY_EXISTS, "USERNAME_ALREADY_EXISTS");
+        return protocol_reply(response, CODE_USERNAME_ALREADY_EXISTS,
+                              "USERNAME_ALREADY_EXISTS", "null");
     }
     if (result != SQLITE_OK) {
-        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR");
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
     }
 
-    return protocol_reply(response, CODE_OK, "USER_CREATED");
+    return protocol_reply(response, CODE_OK, "USER_CREATED", "null");
 }
 
 /* Authenticate this connection; another connection may use the same account. */
@@ -89,33 +85,33 @@ static int login_user(Session *session, sqlite3 *db, const cJSON *data,
     const cJSON *username = cJSON_GetObjectItemCaseSensitive(data, "username");
     const cJSON *password = cJSON_GetObjectItemCaseSensitive(data, "password");
     if (valid_credentials_format(data, username, password) == 0) {
-        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR");
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
     }
     if (session->user_id != -1) {
-        return protocol_reply(response, CODE_ALREADY_LOGGED_IN, "ALREADY_LOGGED_IN");
+        return protocol_reply(response, CODE_ALREADY_LOGGED_IN, "ALREADY_LOGGED_IN", "null");
     }
 
     sqlite3_int64 user_id;
     char password_hash[crypto_pwhash_STRBYTES];
     int result = database_find_user(db, username->valuestring, &user_id,
-                                    password_hash, sizeof(password_hash));
+                                    password_hash);
     if (result == SQLITE_DONE) {
-        return protocol_reply(response, CODE_INVALID_CREDENTIALS, "INVALID_CREDENTIALS");
+        return protocol_reply(response, CODE_INVALID_CREDENTIALS, "INVALID_CREDENTIALS", "null");
     }
     if (result != SQLITE_ROW) {
-        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR");
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
     }
 
     /* Verify outside the DB lock using the copied hash and its stored salt. */
     int verified = crypto_pwhash_str_verify(password_hash, password->valuestring,
                                            strlen(password->valuestring));
     if (verified != 0) {
-        return protocol_reply(response, CODE_INVALID_CREDENTIALS, "INVALID_CREDENTIALS");
+        return protocol_reply(response, CODE_INVALID_CREDENTIALS, "INVALID_CREDENTIALS", "null");
     }
 
     char data_json[64];
     snprintf(data_json, sizeof(data_json), "{\"userId\":%lld}", (long long)user_id);
-    result = reply_with_data(response, CODE_OK, "LOGIN_SUCCESS", data_json);
+    result = protocol_reply(response, CODE_OK, "LOGIN_SUCCESS", data_json);
     if (result == 0) {
         session->user_id = user_id;
     }
@@ -126,13 +122,13 @@ static int login_user(Session *session, sqlite3 *db, const cJSON *data,
 static int logout_user(Session *session, const cJSON *data, Response *response)
 {
     if (cJSON_GetArraySize(data) != 0) {
-        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR");
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
     }
     if (session->user_id == -1) {
-        return protocol_reply(response, CODE_NOT_LOGGED_IN, "NOT_LOGGED_IN");
+        return protocol_reply(response, CODE_NOT_LOGGED_IN, "NOT_LOGGED_IN", "null");
     }
 
-    int result = protocol_reply(response, CODE_OK, "LOGOUT_SUCCESS");
+    int result = protocol_reply(response, CODE_OK, "LOGOUT_SUCCESS", "null");
     if (result == 0) {
         session->user_id = -1;
     }
@@ -145,34 +141,33 @@ static int logout_user(Session *session, const cJSON *data, Response *response)
  * @param db: Shared database connection; libsodium is initialized at startup.
  * @param request: Complete JSON message without CRLF.
  * @param length: Number of bytes in the message.
- * @param response: Result; caller initializes command to "-" for the log.
+ * @param response: Result; caller initializes request_command to "-" for the log.
  * @return: 0 when a success/error response is ready, or -1 on an internal error.
  */
 int protocol_process(Session *session, sqlite3 *db, const char *request,
                      size_t length, Response *response)
 {
-    const char *end = NULL;
-
     /* Reject NUL characters that could truncate command names or JSON strings. */
     for (size_t i = 0; i < length; ++i) {
         unsigned char c = (unsigned char)request[i];
         if (c < 32 && c != '\t' && c != '\r' && c != '\n') {
-            return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR");
+            return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
         }
-        if (c == '\\' && i + 1 < length) {
+        if (c == '\\') {
             if (length - i >= 6 && memcmp(request + i, "\\u0000", 6) == 0) {
-                return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR");
+                return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
             }
             ++i;
         }
     }
 
+    const char *end = NULL;
     /* Only parsing writes cJSON's shared error state. Hashing runs outside this lock. */
     pthread_mutex_lock(&parse_mutex);
     cJSON *root = cJSON_ParseWithLengthOpts(request, length, &end, 0);
     pthread_mutex_unlock(&parse_mutex);
     if (root == NULL) {
-        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR");
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
     }
     while (end < request + length &&
            (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n')) {
@@ -180,7 +175,7 @@ int protocol_process(Session *session, sqlite3 *db, const char *request,
     }
     if (end != request + length) {
         cJSON_Delete(root);
-        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR");
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
     }
 
     cJSON *command = cJSON_GetObjectItemCaseSensitive(root, "command");
@@ -188,41 +183,27 @@ int protocol_process(Session *session, sqlite3 *db, const char *request,
     if (cJSON_IsObject(root) == 0 || cJSON_GetArraySize(root) != 2 ||
         cJSON_IsString(command) == 0 || cJSON_IsObject(data) == 0) {
         cJSON_Delete(root);
-        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR");
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
     }
 
     size_t command_length = strlen(command->valuestring);
     if (command_length == 0 || command_length >= COMMAND_CAPACITY) {
         cJSON_Delete(root);
-        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR");
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
     }
 
-    for (size_t i = 0; i < command_length; ++i) {
-        char c = command->valuestring[i];
-        if (c >= 'A' && c <= 'Z') {
-            continue;
-        }
-        if (c >= '0' && c <= '9') {
-            continue;
-        }
-        if (c == '_') {
-            continue;
-        }
-        cJSON_Delete(root);
-        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR");
-    }
-    strcpy(response->command, command->valuestring);
+    strcpy(response->request_command, command->valuestring);
 
     int result;
-    if (strcmp(response->command, "REGISTER") == 0) {
+    if (strcmp(response->request_command, "REGISTER") == 0) {
         result = register_user(db, data, response);
-    } else if (strcmp(response->command, "LOGIN") == 0) {
+    } else if (strcmp(response->request_command, "LOGIN") == 0) {
         result = login_user(session, db, data, response);
-    } else if (strcmp(response->command, "LOGOUT") == 0) {
+    } else if (strcmp(response->request_command, "LOGOUT") == 0) {
         result = logout_user(session, data, response);
     } else {
-        strcpy(response->command, "-");
-        result = protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR");
+        strcpy(response->request_command, "-");
+        result = protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
     }
     cJSON_Delete(root);
     return result;
