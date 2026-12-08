@@ -17,16 +17,18 @@ sqlite3 *database_open(const char *path)
 {
     sqlite3 *db = NULL;
     /* READWRITE opens an existing file; it does not create an empty database. */
+    /* NULL selects SQLite's default file-access implementation. */
     int result = sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, NULL);
     if (result != SQLITE_OK) {
-        fprintf(stderr, "Cannot open database %s: %s\n", path, sqlite3_errstr(result));
+        fprintf(stderr, "Cannot open database\n");
         sqlite3_close(db);
         return NULL;
     }
 
-    /* Enable the foreign key rules already declared in schema.sql. */
-    if (sqlite3_exec(db, "PRAGMA foreign_keys = ON;", NULL, NULL, NULL) != SQLITE_OK) {
-        fprintf(stderr, "Cannot enable foreign keys: %s\n", sqlite3_errmsg(db));
+    /* Enable the foreign key rules already declared in schema.sql.
+     * NULL means we do not need the resulting on/off state returned. */
+    if (sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_FKEY, 1, NULL) != SQLITE_OK) {
+        fprintf(stderr, "Cannot enable foreign keys\n");
         sqlite3_close(db);
         return NULL;
     }
@@ -74,12 +76,11 @@ int database_create_user(sqlite3 *db, const char *username,
  * @param db: Shared connection returned by database_open.
  * @param username: Validated, NUL-terminated username.
  * @param user_id: Receives the account ID when found.
- * @param password_hash: Buffer receiving a copy of the stored password hash.
- * @param hash_capacity: Size of password_hash, including space for NUL.
+ * @param password_hash: Buffer of at least crypto_pwhash_STRBYTES bytes.
  * @return: SQLITE_ROW when found, SQLITE_DONE when absent, or a SQLite error code.
  */
 int database_find_user(sqlite3 *db, const char *username, sqlite3_int64 *user_id,
-                       char *password_hash, size_t hash_capacity)
+                       char *password_hash)
 {
     const char *sql = "SELECT userId, password FROM users WHERE username = ?;";
     sqlite3_stmt *statement = NULL;
@@ -93,12 +94,10 @@ int database_find_user(sqlite3 *db, const char *username, sqlite3_int64 *user_id
         result = sqlite3_step(statement);
         if (result == SQLITE_ROW) {
             const unsigned char *stored_hash = sqlite3_column_text(statement, 1);
-            int hash_length = sqlite3_column_bytes(statement, 1);
             if (stored_hash == NULL) {
                 result = SQLITE_NOMEM;
-            } else if ((size_t)hash_length >= hash_capacity) {
-                result = SQLITE_TOOBIG;
             } else {
+                int hash_length = sqlite3_column_bytes(statement, 1);
                 *user_id = sqlite3_column_int64(statement, 0);
                 /* SQLite's text pointer becomes invalid after finalize. */
                 memcpy(password_hash, stored_hash, (size_t)hash_length + 1);

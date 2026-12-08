@@ -8,7 +8,14 @@ HEADERS = TCP_Server/session.h TCP_Server/protocol.h TCP_Server/database.h third
 
 all: server client
 
-server: $(SOURCES) $(HEADERS)
+# Install missing development libraries on Ubuntu before building the server.
+dependencies:
+	@if [ ! -f /usr/include/sqlite3.h ] || [ ! -f /usr/include/sodium.h ]; then \
+		sudo apt-get update && \
+		sudo apt-get install -y libsqlite3-dev libsodium-dev; \
+	fi
+
+server: $(SOURCES) $(HEADERS) | dependencies
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -o $@ $(SOURCES) $(LDLIBS)
 
 client: TCP_Client/client.c third_party/cjson/cJSON.c third_party/cjson/cJSON.h
@@ -17,4 +24,4 @@ client: TCP_Client/client.c third_party/cjson/cJSON.c third_party/cjson/cJSON.h
 clean:
 	rm -f server client
 
-.PHONY: all clean
+.PHONY: all dependencies clean

@@ -14,7 +14,7 @@ static pthread_mutex_t log_mutex = PTHREAD_MUTEX_INITIALIZER;
  * @function write_log: Append one result without recording request data.
  * @param log_file: Server log opened in append mode.
  * @param session: Client address and current login state.
- * @param response: Validated command, result code, and fixed message.
+ * @param response: Validated request command, result code, and fixed message.
  * @return: No return value; a log error does not stop other clients.
  */
 static void write_log(FILE *log_file, const Session *session,
@@ -37,7 +37,7 @@ static void write_log(FILE *log_file, const Session *session,
     pthread_mutex_lock(&log_mutex);
     int result = fprintf(log_file, "[%s]$%s:%u$%lld$%s$%d$%s\n",
                          timestamp, ip, (unsigned int)ntohs(session->address.sin_port),
-                         (long long)session->user_id, response->command, response->code,
+                         (long long)session->user_id, response->request_command, response->code,
                          response->message);
     int flushed = fflush(log_file);
     if (result < 0 || flushed != 0) {
@@ -134,20 +134,21 @@ int session_process(Session *session, FILE *log_file, sqlite3 *db)
             continue;
         }
         Response response;
-        strcpy(response.command, "-");
+        strcpy(response.request_command, "-");
         size_t length = i - start;
         int result;
 
         if (session->discarding != 0) {
-            result = protocol_reply(&response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR");
+            result = protocol_reply(&response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
         } else if (length == 0 || session->input[i - 1] != '\r') {
-            result = protocol_reply(&response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR");
+            result = protocol_reply(&response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
         } else {
             result = protocol_process(session, db, session->input + start,
                                       length - 1, &response);
         }
         if (result < 0) {
-            result = protocol_reply(&response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR");
+            result = protocol_reply(&response, CODE_INTERNAL_ERROR,
+                                    "INTERNAL_SERVER_ERROR", "null");
         }
         if (result < 0) {
             return -1;
@@ -171,8 +172,8 @@ int session_process(Session *session, FILE *log_file, sqlite3 *db)
     if (session->read_closed != 0 &&
         (session->input_length > 0 || session->discarding != 0)) {
         Response response;
-        strcpy(response.command, "-");
-        if (protocol_reply(&response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR") < 0) {
+        strcpy(response.request_command, "-");
+        if (protocol_reply(&response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null") < 0) {
             return -1;
         }
         write_log(log_file, session, &response);
