@@ -18,4 +18,10 @@ int database_create_user(sqlite3 *db, const char *username,
 int database_find_user(sqlite3 *db, const char *username, sqlite3_int64 *user_id,
                        char *password_hash);
 
+/* Insert a validated event. event_id receives SQLite's generated ID on SQLITE_OK. */
+int database_create_event(sqlite3 *db, sqlite3_int64 owner_id, const char *title,
+                          const char *start_at, const char *location,
+                          const char *visibility, const char *description,
+                          sqlite3_int64 *event_id);
+
 #endif

@@ -108,3 +108,46 @@ int database_find_user(sqlite3 *db, const char *username, sqlite3_int64 *user_id
     pthread_mutex_unlock(&database_mutex);
     return result;
 }
+
+/* Keep INSERT and last_insert_rowid together so another client cannot replace the ID. */
+int database_create_event(sqlite3 *db, sqlite3_int64 owner_id, const char *title,
+                          const char *start_at, const char *location,
+                          const char *visibility, const char *description,
+                          sqlite3_int64 *event_id)
+{
+    const char *sql = "INSERT INTO events "
+                      "(ownerId, title, startAt, location, visibility, description) "
+                      "VALUES (?, ?, ?, ?, ?, ?);";
+    sqlite3_stmt *statement = NULL;
+
+    pthread_mutex_lock(&database_mutex);
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 1, owner_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 2, title, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 3, start_at, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 4, location, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 5, visibility, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 6, description, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+        if (result == SQLITE_DONE) {
+            *event_id = sqlite3_last_insert_rowid(db);
+            result = SQLITE_OK;
+        }
+    }
+    sqlite3_finalize(statement);
+    pthread_mutex_unlock(&database_mutex);
+    return result;
+}
