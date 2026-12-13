@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -123,7 +124,7 @@ int session_send(Session *session, const char *message, size_t length)
  * @function session_process: Process complete frames and keep unfinished input.
  * @param session: Client whose input buffer may contain JSON messages.
  * @param log_file: Append log for the processing results.
- * @param db: Shared database connection for account commands.
+ * @param db: Shared database connection for account and event commands.
  * @return: 0 on success, or -1 if a response cannot be prepared or sent.
  */
 int session_process(Session *session, FILE *log_file, sqlite3 *db)
@@ -154,7 +155,9 @@ int session_process(Session *session, FILE *log_file, sqlite3 *db)
             return -1;
         }
         write_log(log_file, session, &response);
-        if (session_send(session, response.text, response.length) < 0) {
+        int sent = session_send(session, response.text, response.length);
+        free(response.text);
+        if (sent < 0) {
             return -1;
         }
         session->discarding = 0;
@@ -177,7 +180,9 @@ int session_process(Session *session, FILE *log_file, sqlite3 *db)
             return -1;
         }
         write_log(log_file, session, &response);
-        if (session_send(session, response.text, response.length) < 0) {
+        int sent = session_send(session, response.text, response.length);
+        free(response.text);
+        if (sent < 0) {
             return -1;
         }
         session->input_length = 0;

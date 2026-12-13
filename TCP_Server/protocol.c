@@ -4,7 +4,9 @@
 
 #include <pthread.h>
 #include <sodium.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static pthread_mutex_t parse_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -15,20 +17,24 @@ static pthread_mutex_t parse_mutex = PTHREAD_MUTEX_INITIALIZER;
  * @param code: Numeric result code.
  * @param message: Fixed protocol message, without quotes or control characters.
  * @param data_json: Trusted server-produced JSON, or "null" for no data.
- * @return: 0 on success, or -1 if the response does not fit.
+ * @return: 0 on success, or -1 if the response cannot be allocated/formatted.
  */
 int protocol_reply(Response *response, int code, const char *message,
                    const char *data_json)
 {
     response->code = code;
     response->message = message;
-    int count = snprintf(response->text, sizeof(response->text),
-                         "{\"type\":\"RESPONSE\",\"code\":%d,"
-                         "\"message\":\"%s\",\"data\":%s}\r\n", code, message, data_json);
-    if (count < 0 || (size_t)count >= sizeof(response->text)) {
-        response->length = 0;
+    const char *format = "{\"type\":\"RESPONSE\",\"code\":%d,"
+                         "\"message\":\"%s\",\"data\":%s}\r\n";
+    int count = snprintf(NULL, 0, format, code, message, data_json);
+    if (count < 0) {
         return -1;
     }
+    response->text = malloc((size_t)count + 1);
+    if (response->text == NULL) {
+        return -1;
+    }
+    snprintf(response->text, (size_t)count + 1, format, code, message, data_json);
     response->length = (size_t)count;
     return 0;
 }
@@ -210,6 +216,76 @@ static int create_event(Session *session, sqlite3 *db, const cJSON *data,
     return protocol_reply(response, CODE_OK, "EVENT_CREATED", data_json);
 }
 
+/* List all events, or only events with the requested visibility. */
+static int list_events(Session *session, sqlite3 *db, const cJSON *data,
+                       Response *response)
+{
+    const cJSON *visibility = cJSON_GetObjectItemCaseSensitive(data, "visibility");
+    if (cJSON_GetArraySize(data) != (visibility == NULL ? 0 : 1) ||
+        (visibility != NULL && cJSON_IsString(visibility) == 0)) {
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+    }
+    if (visibility != NULL && strcmp(visibility->valuestring, "PUBLIC") != 0 &&
+        strcmp(visibility->valuestring, "PRIVATE") != 0) {
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+    }
+    if (session->user_id == -1) {
+        return protocol_reply(response, CODE_NOT_LOGGED_IN, "NOT_LOGGED_IN", "null");
+    }
+
+    cJSON *events = NULL;
+    const char *filter = visibility == NULL ? NULL : visibility->valuestring;
+    if (database_list_events(db, filter, &events) != SQLITE_OK) {
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+    }
+    char *data_json = cJSON_PrintUnformatted(events);
+    cJSON_Delete(events);
+    if (data_json == NULL) {
+        return -1;
+    }
+    int result = protocol_reply(response, CODE_OK, "EVENT_LIST", data_json);
+    free(data_json);
+    return result;
+}
+
+/* Viewing an event does not require being its owner. */
+static int get_event(Session *session, sqlite3 *db, const cJSON *data,
+                     Response *response)
+{
+    const cJSON *id = cJSON_GetObjectItemCaseSensitive(data, "eventId");
+    if (cJSON_GetArraySize(data) != 1 || cJSON_IsNumber(id) == 0) {
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+    }
+    /* Check the range before converting cJSON's number to SQLite's integer ID. */
+    if (id->valuedouble < 1 || id->valuedouble >= (double)INT64_MAX) {
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+    }
+    sqlite3_int64 event_id = (sqlite3_int64)id->valuedouble;
+    if ((double)event_id != id->valuedouble) {
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+    }
+    if (session->user_id == -1) {
+        return protocol_reply(response, CODE_NOT_LOGGED_IN, "NOT_LOGGED_IN", "null");
+    }
+
+    cJSON *event = NULL;
+    int result = database_get_event(db, event_id, &event);
+    if (result == SQLITE_DONE) {
+        return protocol_reply(response, CODE_EVENT_NOT_FOUND, "EVENT_NOT_FOUND", "null");
+    }
+    if (result != SQLITE_ROW) {
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+    }
+    char *data_json = cJSON_PrintUnformatted(event);
+    cJSON_Delete(event);
+    if (data_json == NULL) {
+        return -1;
+    }
+    result = protocol_reply(response, CODE_OK, "EVENT_FOUND", data_json);
+    free(data_json);
+    return result;
+}
+
 /**
  * @function protocol_process: Validate a JSON request and dispatch its command.
  * @param session: Connection whose login state is checked or updated.
@@ -278,6 +354,10 @@ int protocol_process(Session *session, sqlite3 *db, const char *request,
         result = logout_user(session, data, response);
     } else if (strcmp(response->request_command, "CREATE_EVENT") == 0) {
         result = create_event(session, db, data, response);
+    } else if (strcmp(response->request_command, "LIST_EVENTS") == 0) {
+        result = list_events(session, db, data, response);
+    } else if (strcmp(response->request_command, "GET_EVENT") == 0) {
+        result = get_event(session, db, data, response);
     } else {
         strcpy(response->request_command, "-");
         result = protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");

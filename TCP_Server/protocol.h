@@ -7,7 +7,6 @@
 #include <sqlite3.h>
 
 #define COMMAND_CAPACITY 64
-#define RESPONSE_CAPACITY 256
 
 /* General */
 #define CODE_OK 200
@@ -51,7 +50,7 @@ typedef struct Response {
     int code;
     char request_command[COMMAND_CAPACITY];
     const char *message;
-    char text[RESPONSE_CAPACITY];
+    char *text;                       /* allocated by protocol_reply; caller frees */
     size_t length;
 } Response;
 

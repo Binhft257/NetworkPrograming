@@ -65,7 +65,7 @@ static void print_response(int socket_fd)
     }
 }
 
-/* Type account or CREATE_EVENT commands and print the server response. */
+/* Type account or event commands and print the server response. */
 int main(int argc, char *argv[])
 {
     (void)argc;
@@ -119,6 +119,36 @@ int main(int argc, char *argv[])
                            &input, &capacity) < 0 ||
                 read_field(data, "description", "Description (optional)> ",
                            &input, &capacity) < 0) {
+                cJSON_Delete(request);
+                break;
+            }
+        } else if (strcmp(input, "LIST_EVENTS") == 0) {
+            if (read_input("Visibility (PUBLIC/PRIVATE, Enter for all)> ",
+                           &input, &capacity) < 0) {
+                cJSON_Delete(request);
+                break;
+            }
+            if (input[0] != '\0' &&
+                cJSON_AddStringToObject(data, "visibility", input) == NULL) {
+                cJSON_Delete(request);
+                break;
+            }
+        } else if (strcmp(input, "GET_EVENT") == 0) {
+            if (read_input("EventId> ", &input, &capacity) < 0) {
+                cJSON_Delete(request);
+                break;
+            }
+            char *end;
+            errno = 0;
+            long long event_id = strtoll(input, &end, 10);
+            if (errno != 0 || end == input || *end != '\0') {
+                fprintf(stderr, "EventId must be an integer\n");
+                cJSON_Delete(request);
+                continue;
+            }
+            char id_json[32];
+            snprintf(id_json, sizeof(id_json), "%lld", event_id);
+            if (cJSON_AddRawToObject(data, "eventId", id_json) == NULL) {
                 cJSON_Delete(request);
                 break;
             }
