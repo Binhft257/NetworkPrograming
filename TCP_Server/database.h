@@ -14,10 +14,17 @@ int database_create_user(sqlite3 *db, const char *username,
                          const char *password_hash);
 
 /* Returns SQLITE_ROW when found, SQLITE_DONE when absent, or a SQLite error.
- * Outputs are valid only on SQLITE_ROW. Stored hashes are produced by REGISTER.
+ * Outputs are valid only on SQLITE_ROW.
  * password_hash must have at least crypto_pwhash_STRBYTES bytes. */
 int database_find_user(sqlite3 *db, const char *username, sqlite3_int64 *user_id,
                        char *password_hash);
+
+/* Same result codes and hash buffer size as database_find_user. */
+int database_get_password_hash(sqlite3 *db, sqlite3_int64 user_id, char *password_hash);
+
+/* SQLITE_OK on update, SQLITE_DONE if the verified hash no longer matches. */
+int database_update_password(sqlite3 *db, sqlite3_int64 user_id,
+                             const char *old_hash, const char *new_hash);
 
 /* Insert a validated event. event_id receives SQLite's generated ID on SQLITE_OK. */
 int database_create_event(sqlite3 *db, sqlite3_int64 owner_id, const char *title,

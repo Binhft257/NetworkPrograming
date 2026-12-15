@@ -1,6 +1,7 @@
 #include "database.h"
 
 #include <pthread.h>
+#include <sodium.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -71,6 +72,21 @@ int database_create_user(sqlite3 *db, const char *username,
     return result;
 }
 
+/* Copy the hash before sqlite3_finalize invalidates SQLite's text pointer. */
+static int copy_password_hash(sqlite3_stmt *statement, int column, char *password_hash)
+{
+    const unsigned char *stored_hash = sqlite3_column_text(statement, column);
+    if (stored_hash == NULL) {
+        return SQLITE_NOMEM;
+    }
+    size_t length = (size_t)sqlite3_column_bytes(statement, column);
+    if (length >= crypto_pwhash_STRBYTES) {
+        return SQLITE_TOOBIG;
+    }
+    memcpy(password_hash, stored_hash, length + 1);
+    return SQLITE_ROW;
+}
+
 /**
  * @function database_find_user: Look up an account by its exact username.
  * @param db: Shared connection returned by database_open.
@@ -93,15 +109,58 @@ int database_find_user(sqlite3 *db, const char *username, sqlite3_int64 *user_id
     if (result == SQLITE_OK) {
         result = sqlite3_step(statement);
         if (result == SQLITE_ROW) {
-            const unsigned char *stored_hash = sqlite3_column_text(statement, 1);
-            if (stored_hash == NULL) {
-                result = SQLITE_NOMEM;
-            } else {
-                int hash_length = sqlite3_column_bytes(statement, 1);
-                *user_id = sqlite3_column_int64(statement, 0);
-                /* SQLite's text pointer becomes invalid after finalize. */
-                memcpy(password_hash, stored_hash, (size_t)hash_length + 1);
-            }
+            *user_id = sqlite3_column_int64(statement, 0);
+            result = copy_password_hash(statement, 1, password_hash);
+        }
+    }
+    sqlite3_finalize(statement);
+    pthread_mutex_unlock(&database_mutex);
+    return result;
+}
+
+int database_get_password_hash(sqlite3 *db, sqlite3_int64 user_id, char *password_hash)
+{
+    const char *sql = "SELECT password FROM users WHERE userId = ?;";
+    sqlite3_stmt *statement = NULL;
+
+    pthread_mutex_lock(&database_mutex);
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 1, user_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+        if (result == SQLITE_ROW) {
+            result = copy_password_hash(statement, 0, password_hash);
+        }
+    }
+    sqlite3_finalize(statement);
+    pthread_mutex_unlock(&database_mutex);
+    return result;
+}
+
+int database_update_password(sqlite3 *db, sqlite3_int64 user_id,
+                             const char *old_hash, const char *new_hash)
+{
+    /* Another session may have changed the password since verification. */
+    const char *sql = "UPDATE users SET password = ? WHERE userId = ? AND password = ?;";
+    sqlite3_stmt *statement = NULL;
+
+    pthread_mutex_lock(&database_mutex);
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 1, new_hash, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 2, user_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 3, old_hash, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+        if (result == SQLITE_DONE && sqlite3_changes(db) == 1) {
+            result = SQLITE_OK;
         }
     }
     sqlite3_finalize(statement);
@@ -172,12 +231,14 @@ static cJSON *event_from_row(sqlite3_stmt *statement, int include_details)
         snprintf(id_json, sizeof(id_json), "%lld",
                  (long long)sqlite3_column_int64(statement, 3));
         if (cJSON_AddRawToObject(event, "ownerId", id_json) == NULL ||
-            cJSON_AddStringToObject(event, "startAt",
+            cJSON_AddStringToObject(event, "ownerUsername",
                 (const char *)sqlite3_column_text(statement, 4)) == NULL ||
-            cJSON_AddStringToObject(event, "location",
+            cJSON_AddStringToObject(event, "startAt",
                 (const char *)sqlite3_column_text(statement, 5)) == NULL ||
+            cJSON_AddStringToObject(event, "location",
+                (const char *)sqlite3_column_text(statement, 6)) == NULL ||
             cJSON_AddStringToObject(event, "description",
-                (const char *)sqlite3_column_text(statement, 6)) == NULL) {
+                (const char *)sqlite3_column_text(statement, 7)) == NULL) {
             cJSON_Delete(event);
             return NULL;
         }
@@ -225,8 +286,10 @@ int database_list_events(sqlite3 *db, const char *visibility, cJSON **events)
 
 int database_get_event(sqlite3 *db, sqlite3_int64 event_id, cJSON **event)
 {
-    const char *sql = "SELECT eventId, title, visibility, ownerId, startAt, location, description "
-                      "FROM events WHERE eventId = ?;";
+    const char *sql = "SELECT e.eventId, e.title, e.visibility, e.ownerId, u.username, "
+                      "e.startAt, e.location, e.description "
+                      "FROM events AS e JOIN users AS u ON u.userId = e.ownerId "
+                      "WHERE e.eventId = ?;";
     sqlite3_stmt *statement = NULL;
     *event = NULL;
 

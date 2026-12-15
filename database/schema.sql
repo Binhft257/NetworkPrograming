@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS users (
 
 -- Each event belongs to one registered user.
 CREATE TABLE IF NOT EXISTS events (
-    eventId INTEGER PRIMARY KEY,
+    eventId INTEGER PRIMARY KEY AUTOINCREMENT,
     ownerId INTEGER NOT NULL REFERENCES users(userId),
     title TEXT NOT NULL CHECK (length(trim(title)) > 0),
     startAt TEXT NOT NULL CHECK (length(trim(startAt)) > 0),
@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS friendships (
 
 -- Delete event invitations when their event is deleted.
 CREATE TABLE IF NOT EXISTS event_invitations (
-    invitationId INTEGER PRIMARY KEY,
+    invitationId INTEGER PRIMARY KEY AUTOINCREMENT,
     eventId INTEGER NOT NULL REFERENCES events(eventId) ON DELETE CASCADE,
     senderId INTEGER NOT NULL REFERENCES users(userId),
     receiverId INTEGER NOT NULL REFERENCES users(userId),
@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS event_invitations (
 );
 
 CREATE TABLE IF NOT EXISTS join_requests (
-    joinRequestId INTEGER PRIMARY KEY,
+    joinRequestId INTEGER PRIMARY KEY AUTOINCREMENT,
     eventId INTEGER NOT NULL REFERENCES events(eventId) ON DELETE CASCADE,
     userId INTEGER NOT NULL REFERENCES users(userId),
     status TEXT NOT NULL DEFAULT 'PENDING'

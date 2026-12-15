@@ -334,9 +334,10 @@ gboolean events_handle_response(App *app, const char *command, const cJSON *resp
             return TRUE;
         }
         gchar *text = g_strdup_printf(
-            "Sự kiện #%.0f\n\nTên: %s\nNgười tạo (ID): %.0f\nThời gian: %s\n"
+            "Sự kiện #%.0f\n\nTên: %s\nNgười tạo: %s (ID: %.0f)\nThời gian: %s\n"
             "Địa điểm: %s\nLoại: %s\n\nMô tả:\n%s",
-            id->valuedouble, event_string(data, "title"), owner->valuedouble,
+            id->valuedouble, event_string(data, "title"),
+            event_string(data, "ownerUsername"), owner->valuedouble,
             event_string(data, "startAt"), event_string(data, "location"),
             strcmp(event_string(data, "visibility"), "PUBLIC") == 0 ? "Công khai" : "Riêng tư",
             event_string(data, "description"));
