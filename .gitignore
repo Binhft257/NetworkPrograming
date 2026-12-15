@@ -7,5 +7,6 @@ database/*.db-shm
 # Compiled programs and runtime logs.
 /server
 /client
+/client_gui
 *.o
 *.log
