@@ -110,6 +110,12 @@ int main(int argc, char *argv[])
                 cJSON_Delete(request);
                 break;
             }
+        } else if (strcmp(input, "CHANGE_PASSWORD") == 0) {
+            if (read_field(data, "oldPassword", "Current password> ", &input, &capacity) < 0 ||
+                read_field(data, "newPassword", "New password> ", &input, &capacity) < 0) {
+                cJSON_Delete(request);
+                break;
+            }
         } else if (strcmp(input, "CREATE_EVENT") == 0) {
             if (read_field(data, "title", "Title> ", &input, &capacity) < 0 ||
                 read_field(data, "startAt", "StartAt (YYYY-MM-DDTHH:MM:SS+HH:MM)> ",

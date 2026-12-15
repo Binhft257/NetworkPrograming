@@ -90,8 +90,16 @@ static int valid_event_time(const char *text)
     return day <= max_day;
 }
 
+static int hash_password(const char *password, char *password_hash)
+{
+    return crypto_pwhash_str(password_hash, password, strlen(password),
+                             crypto_pwhash_OPSLIMIT_INTERACTIVE,
+                             crypto_pwhash_MEMLIMIT_INTERACTIVE);
+}
+
 /* Validate credentials, hash the password, then store the account. */
-static int register_user(sqlite3 *db, const cJSON *data, Response *response)
+static int register_user(const Session *session, sqlite3 *db, const cJSON *data,
+                         Response *response)
 {
     const cJSON *username = cJSON_GetObjectItemCaseSensitive(data, "username");
     const cJSON *password = cJSON_GetObjectItemCaseSensitive(data, "password");
@@ -99,11 +107,12 @@ static int register_user(sqlite3 *db, const cJSON *data, Response *response)
         return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
     }
 
+    if (session->user_id != -1) {
+        return protocol_reply(response, CODE_ALREADY_LOGGED_IN, "ALREADY_LOGGED_IN", "null");
+    }
+
     char password_hash[crypto_pwhash_STRBYTES];
-    if (crypto_pwhash_str(password_hash, password->valuestring,
-                         strlen(password->valuestring),
-                         crypto_pwhash_OPSLIMIT_INTERACTIVE,
-                         crypto_pwhash_MEMLIMIT_INTERACTIVE) != 0) {
+    if (hash_password(password->valuestring, password_hash) != 0) {
         return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
     }
 
@@ -174,6 +183,45 @@ static int logout_user(Session *session, const cJSON *data, Response *response)
         session->user_id = -1;
     }
     return result;
+}
+
+/* Use the account on this connection and keep all existing sessions signed in. */
+static int change_password(const Session *session, sqlite3 *db, const cJSON *data,
+                           Response *response)
+{
+    const cJSON *old_password = cJSON_GetObjectItemCaseSensitive(data, "oldPassword");
+    const cJSON *new_password = cJSON_GetObjectItemCaseSensitive(data, "newPassword");
+    if (cJSON_GetArraySize(data) != 2 ||
+        !cJSON_IsString(old_password) || old_password->valuestring[0] == '\0' ||
+        !cJSON_IsString(new_password) || new_password->valuestring[0] == '\0') {
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+    }
+    if (session->user_id == -1) {
+        return protocol_reply(response, CODE_NOT_LOGGED_IN, "NOT_LOGGED_IN", "null");
+    }
+
+    char old_hash[crypto_pwhash_STRBYTES];
+    int result = database_get_password_hash(db, session->user_id, old_hash);
+    if (result != SQLITE_ROW) {
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+    }
+    if (crypto_pwhash_str_verify(old_hash, old_password->valuestring,
+                                 strlen(old_password->valuestring)) != 0) {
+        return protocol_reply(response, CODE_INVALID_CREDENTIALS, "INVALID_CREDENTIALS", "null");
+    }
+
+    char new_hash[crypto_pwhash_STRBYTES];
+    if (hash_password(new_password->valuestring, new_hash) != 0) {
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+    }
+    result = database_update_password(db, session->user_id, old_hash, new_hash);
+    if (result == SQLITE_DONE) {
+        return protocol_reply(response, CODE_INVALID_CREDENTIALS, "INVALID_CREDENTIALS", "null");
+    }
+    if (result != SQLITE_OK) {
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+    }
+    return protocol_reply(response, CODE_OK, "PASSWORD_CHANGED", "null");
 }
 
 /* Create an event owned by the account logged into this connection. */
@@ -347,11 +395,13 @@ int protocol_process(Session *session, sqlite3 *db, const char *request,
 
     int result;
     if (strcmp(response->request_command, "REGISTER") == 0) {
-        result = register_user(db, data, response);
+        result = register_user(session, db, data, response);
     } else if (strcmp(response->request_command, "LOGIN") == 0) {
         result = login_user(session, db, data, response);
     } else if (strcmp(response->request_command, "LOGOUT") == 0) {
         result = logout_user(session, data, response);
+    } else if (strcmp(response->request_command, "CHANGE_PASSWORD") == 0) {
+        result = change_password(session, db, data, response);
     } else if (strcmp(response->request_command, "CREATE_EVENT") == 0) {
         result = create_event(session, db, data, response);
     } else if (strcmp(response->request_command, "LIST_EVENTS") == 0) {

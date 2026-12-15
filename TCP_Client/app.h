@@ -21,6 +21,7 @@ typedef struct App {
     GtkWidget *auth_form;
     GtkWidget *username_entry;
     GtkWidget *password_entry;
+    GtkWidget *change_password_button;
     GtkWidget *logout_button;
     GtkWidget *notification_view;
     EventsView *events;

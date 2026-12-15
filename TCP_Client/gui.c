@@ -12,6 +12,8 @@ static void update_controls(App *app)
     gtk_widget_set_sensitive(app->connection_inputs, !connected && !busy);
     gtk_widget_set_sensitive(app->auth_form, connected && !busy);
     gtk_widget_set_sensitive(app->notebook, connected && logged_in && !busy);
+    gtk_widget_set_sensitive(app->change_password_button, connected && logged_in && !busy);
+    gtk_widget_set_visible(app->change_password_button, logged_in);
     gtk_widget_set_sensitive(app->logout_button, connected && logged_in && !busy);
     gtk_widget_set_visible(app->logout_button, logged_in);
     gtk_button_set_label(GTK_BUTTON(app->connect_button), connected ? "Ngắt kết nối" :
@@ -112,6 +114,8 @@ static void on_message(Network *network, const char *command,
     const cJSON *data = cJSON_GetObjectItemCaseSensitive(message, "data");
     if (!cJSON_IsNumber(code)) {
         app_set_status(app, "Phản hồi từ máy chủ thiếu mã kết quả.", TRUE);
+    } else if (code->valueint == 412 && strcmp(command, "CHANGE_PASSWORD") == 0) {
+        app_set_status(app, "Mật khẩu hiện tại không đúng.", TRUE);
     } else if (code->valueint != 200) {
         if (code->valueint == 411) {
             reset_account(app);
@@ -134,6 +138,8 @@ static void on_message(Network *network, const char *command,
             app_send_request(app, "LIST_EVENTS", filter);
             cJSON_Delete(filter);
         }
+    } else if (strcmp(command, "CHANGE_PASSWORD") == 0) {
+        app_set_status(app, "Đổi mật khẩu thành công.", FALSE);
     } else if (strcmp(command, "LOGOUT") == 0) {
         reset_account(app);
         app_set_status(app, "Đã đăng xuất. Bạn có thể đăng nhập tài khoản khác.", FALSE);
@@ -162,6 +168,52 @@ static void on_auth_clicked(GtkButton *button, gpointer user_data)
         app_send_request(app, command, data);
     }
     cJSON_Delete(data);
+}
+
+static void on_change_password_clicked(GtkButton *button, gpointer user_data)
+{
+    (void)button;
+    App *app = user_data;
+    GtkWidget *dialog = gtk_dialog_new_with_buttons("Đổi mật khẩu", GTK_WINDOW(app->window),
+        GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+        "Hủy", GTK_RESPONSE_CANCEL, "Đổi mật khẩu", GTK_RESPONSE_ACCEPT, NULL);
+    gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT);
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 12);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
+    gtk_container_set_border_width(GTK_CONTAINER(grid), 16);
+    gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), grid);
+
+    GtkWidget *old_entry = gtk_entry_new();
+    GtkWidget *new_entry = gtk_entry_new();
+    gtk_entry_set_visibility(GTK_ENTRY(old_entry), FALSE);
+    gtk_entry_set_visibility(GTK_ENTRY(new_entry), FALSE);
+    gtk_entry_set_activates_default(GTK_ENTRY(new_entry), TRUE);
+    gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Mật khẩu hiện tại"), 0, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), old_entry, 1, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Mật khẩu mới"), 0, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), new_entry, 1, 1, 1, 1);
+    gtk_widget_show_all(grid);
+
+    int choice = gtk_dialog_run(GTK_DIALOG(dialog));
+    if (choice == GTK_RESPONSE_ACCEPT && app->user_id != -1) {
+        const char *old_password = gtk_entry_get_text(GTK_ENTRY(old_entry));
+        const char *new_password = gtk_entry_get_text(GTK_ENTRY(new_entry));
+        cJSON *data = cJSON_CreateObject();
+        if (old_password[0] == '\0' || new_password[0] == '\0') {
+            app_set_status(app, "Hãy nhập mật khẩu hiện tại và mật khẩu mới.", TRUE);
+        } else if (data == NULL ||
+                   cJSON_AddStringToObject(data, "oldPassword", old_password) == NULL ||
+                   cJSON_AddStringToObject(data, "newPassword", new_password) == NULL) {
+            app_set_status(app, "Không tạo được yêu cầu đổi mật khẩu.", TRUE);
+        } else {
+            app_send_request(app, "CHANGE_PASSWORD", data);
+        }
+        cJSON_Delete(data);
+    }
+    if (choice != GTK_RESPONSE_NONE) {
+        gtk_widget_destroy(dialog);
+    }
 }
 
 static void on_logout_clicked(GtkButton *button, gpointer user_data)
@@ -210,6 +262,10 @@ static void build_window(App *app)
     app->logout_button = gtk_button_new_with_label("Đăng xuất");
     g_signal_connect(app->logout_button, "clicked", G_CALLBACK(on_logout_clicked), app);
     gtk_box_pack_end(GTK_BOX(header), app->logout_button, FALSE, FALSE, 0);
+    app->change_password_button = gtk_button_new_with_label("Đổi mật khẩu");
+    g_signal_connect(app->change_password_button, "clicked",
+                     G_CALLBACK(on_change_password_clicked), app);
+    gtk_box_pack_end(GTK_BOX(header), app->change_password_button, FALSE, FALSE, 0);
     app->connect_button = gtk_button_new_with_label("Kết nối");
     g_signal_connect(app->connect_button, "clicked", G_CALLBACK(on_connect_clicked), app);
     gtk_box_pack_end(GTK_BOX(header), app->connect_button, FALSE, FALSE, 0);
