@@ -6,7 +6,10 @@ LDLIBS = -lsqlite3 -lsodium -lm
 SOURCES = TCP_Server/server.c TCP_Server/session.c TCP_Server/protocol.c TCP_Server/database.c third_party/cjson/cJSON.c
 HEADERS = TCP_Server/session.h TCP_Server/protocol.h TCP_Server/database.h third_party/cjson/cJSON.h
 
-all: server client
+GUI_SOURCES = TCP_Client/gui.c TCP_Client/network.c TCP_Client/events.c third_party/cjson/cJSON.c
+GUI_HEADERS = TCP_Client/app.h TCP_Client/network.h TCP_Client/events.h third_party/cjson/cJSON.h
+
+all: server client client_gui
 
 # Install missing development libraries on Ubuntu before building the server.
 dependencies:
@@ -21,7 +24,16 @@ server: $(SOURCES) $(HEADERS) | dependencies
 client: TCP_Client/client.c third_party/cjson/cJSON.c third_party/cjson/cJSON.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ TCP_Client/client.c third_party/cjson/cJSON.c -lm
 
-clean:
-	rm -f server client
+gui-dependencies:
+	@if ! pkg-config --exists gtk+-3.0 2>/dev/null; then \
+		sudo apt-get update && \
+		sudo apt-get install -y pkg-config libgtk-3-dev; \
+	fi
 
-.PHONY: all dependencies clean
+client_gui: $(GUI_SOURCES) $(GUI_HEADERS) | gui-dependencies
+	$(CC) $(CPPFLAGS) $(CFLAGS) $$(pkg-config --cflags gtk+-3.0) -o $@ $(GUI_SOURCES) $$(pkg-config --libs gtk+-3.0) -lm
+
+clean:
+	rm -f server client client_gui
+
+.PHONY: all dependencies gui-dependencies clean

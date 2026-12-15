@@ -108,3 +108,143 @@ int database_find_user(sqlite3 *db, const char *username, sqlite3_int64 *user_id
     pthread_mutex_unlock(&database_mutex);
     return result;
 }
+
+/* Keep INSERT and last_insert_rowid together so another client cannot replace the ID. */
+int database_create_event(sqlite3 *db, sqlite3_int64 owner_id, const char *title,
+                          const char *start_at, const char *location,
+                          const char *visibility, const char *description,
+                          sqlite3_int64 *event_id)
+{
+    const char *sql = "INSERT INTO events "
+                      "(ownerId, title, startAt, location, visibility, description) "
+                      "VALUES (?, ?, ?, ?, ?, ?);";
+    sqlite3_stmt *statement = NULL;
+
+    pthread_mutex_lock(&database_mutex);
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 1, owner_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 2, title, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 3, start_at, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 4, location, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 5, visibility, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 6, description, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+        if (result == SQLITE_DONE) {
+            *event_id = sqlite3_last_insert_rowid(db);
+            result = SQLITE_OK;
+        }
+    }
+    sqlite3_finalize(statement);
+    pthread_mutex_unlock(&database_mutex);
+    return result;
+}
+
+/* Copy the current row before finalizing its statement. cJSON escapes text fields. */
+static cJSON *event_from_row(sqlite3_stmt *statement, int include_details)
+{
+    cJSON *event = cJSON_CreateObject();
+    char id_json[32];
+    /* Raw JSON numbers preserve SQLite's 64-bit IDs without rounding to double. */
+    snprintf(id_json, sizeof(id_json), "%lld",
+             (long long)sqlite3_column_int64(statement, 0));
+    if (cJSON_AddRawToObject(event, "eventId", id_json) == NULL ||
+        cJSON_AddStringToObject(event, "title",
+            (const char *)sqlite3_column_text(statement, 1)) == NULL ||
+        cJSON_AddStringToObject(event, "visibility",
+            (const char *)sqlite3_column_text(statement, 2)) == NULL) {
+        cJSON_Delete(event);
+        return NULL;
+    }
+    if (include_details != 0) {
+        snprintf(id_json, sizeof(id_json), "%lld",
+                 (long long)sqlite3_column_int64(statement, 3));
+        if (cJSON_AddRawToObject(event, "ownerId", id_json) == NULL ||
+            cJSON_AddStringToObject(event, "startAt",
+                (const char *)sqlite3_column_text(statement, 4)) == NULL ||
+            cJSON_AddStringToObject(event, "location",
+                (const char *)sqlite3_column_text(statement, 5)) == NULL ||
+            cJSON_AddStringToObject(event, "description",
+                (const char *)sqlite3_column_text(statement, 6)) == NULL) {
+            cJSON_Delete(event);
+            return NULL;
+        }
+    }
+    return event;
+}
+
+int database_list_events(sqlite3 *db, const char *visibility, cJSON **events)
+{
+    const char *sql = visibility == NULL
+        ? "SELECT eventId, title, visibility FROM events ORDER BY eventId;"
+        : "SELECT eventId, title, visibility FROM events WHERE visibility = ? ORDER BY eventId;";
+    sqlite3_stmt *statement = NULL;
+    *events = cJSON_CreateArray();
+    if (*events == NULL) {
+        return SQLITE_NOMEM;
+    }
+
+    pthread_mutex_lock(&database_mutex);
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK && visibility != NULL) {
+        result = sqlite3_bind_text(statement, 1, visibility, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        while ((result = sqlite3_step(statement)) == SQLITE_ROW) {
+            cJSON *event = event_from_row(statement, 0);
+            if (event == NULL || cJSON_AddItemToArray(*events, event) == 0) {
+                cJSON_Delete(event);
+                result = SQLITE_NOMEM;
+                break;
+            }
+        }
+        if (result == SQLITE_DONE) {
+            result = SQLITE_OK;
+        }
+    }
+    sqlite3_finalize(statement);
+    pthread_mutex_unlock(&database_mutex);
+    if (result != SQLITE_OK) {
+        cJSON_Delete(*events);
+        *events = NULL;
+    }
+    return result;
+}
+
+int database_get_event(sqlite3 *db, sqlite3_int64 event_id, cJSON **event)
+{
+    const char *sql = "SELECT eventId, title, visibility, ownerId, startAt, location, description "
+                      "FROM events WHERE eventId = ?;";
+    sqlite3_stmt *statement = NULL;
+    *event = NULL;
+
+    pthread_mutex_lock(&database_mutex);
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 1, event_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+        if (result == SQLITE_ROW) {
+            *event = event_from_row(statement, 1);
+            if (*event == NULL) {
+                result = SQLITE_NOMEM;
+            }
+        }
+    }
+    sqlite3_finalize(statement);
+    pthread_mutex_unlock(&database_mutex);
+    return result;
+}

@@ -2,6 +2,7 @@
 #define DATABASE_H
 
 #include <sqlite3.h>
+#include "cJSON.h"
 
 /* Open an existing database and enable its foreign key rules. */
 sqlite3 *database_open(const char *path);
@@ -17,5 +18,17 @@ int database_create_user(sqlite3 *db, const char *username,
  * password_hash must have at least crypto_pwhash_STRBYTES bytes. */
 int database_find_user(sqlite3 *db, const char *username, sqlite3_int64 *user_id,
                        char *password_hash);
+
+/* Insert a validated event. event_id receives SQLite's generated ID on SQLITE_OK. */
+int database_create_event(sqlite3 *db, sqlite3_int64 owner_id, const char *title,
+                          const char *start_at, const char *location,
+                          const char *visibility, const char *description,
+                          sqlite3_int64 *event_id);
+
+/* NULL visibility selects all events. On SQLITE_OK, caller deletes the JSON array. */
+int database_list_events(sqlite3 *db, const char *visibility, cJSON **events);
+
+/* SQLITE_ROW: caller deletes the JSON object. SQLITE_DONE: event does not exist. */
+int database_get_event(sqlite3 *db, sqlite3_int64 event_id, cJSON **event);
 
 #endif

@@ -21,6 +21,19 @@ static int read_input(const char *prompt, char **input, size_t *capacity)
     return 0;
 }
 
+/* Read one string field; the server checks its value. */
+static int read_field(cJSON *data, const char *name, const char *prompt,
+                       char **input, size_t *capacity)
+{
+    if (read_input(prompt, input, capacity) < 0) {
+        return -1;
+    }
+    if (cJSON_AddStringToObject(data, name, *input) == NULL) {
+        return -1;
+    }
+    return 0;
+}
+
 static int send_all(int socket_fd, const char *text)
 {
     size_t length = strlen(text);
@@ -52,7 +65,7 @@ static void print_response(int socket_fd)
     }
 }
 
-/* Type REGISTER, LOGIN, or LOGOUT and print the server response. */
+/* Type account or event commands and print the server response. */
 int main(int argc, char *argv[])
 {
     (void)argc;
@@ -72,7 +85,7 @@ int main(int argc, char *argv[])
             break;
         }
 
-        /* cJSON escapes quotes and backslashes in the typed credentials. */
+        /* cJSON escapes quotes and backslashes in the typed fields. */
         cJSON *request = cJSON_CreateObject();
         cJSON *data = cJSON_AddObjectToObject(request, "data");
         if (data == NULL || cJSON_AddStringToObject(request, "command", input) == NULL) {
@@ -94,6 +107,48 @@ int main(int argc, char *argv[])
                 break;
             }
             if (cJSON_AddStringToObject(data, "password", input) == NULL) {
+                cJSON_Delete(request);
+                break;
+            }
+        } else if (strcmp(input, "CREATE_EVENT") == 0) {
+            if (read_field(data, "title", "Title> ", &input, &capacity) < 0 ||
+                read_field(data, "startAt", "StartAt (YYYY-MM-DDTHH:MM:SS+HH:MM)> ",
+                           &input, &capacity) < 0 ||
+                read_field(data, "location", "Location> ", &input, &capacity) < 0 ||
+                read_field(data, "visibility", "Visibility (PUBLIC/PRIVATE)> ",
+                           &input, &capacity) < 0 ||
+                read_field(data, "description", "Description (optional)> ",
+                           &input, &capacity) < 0) {
+                cJSON_Delete(request);
+                break;
+            }
+        } else if (strcmp(input, "LIST_EVENTS") == 0) {
+            if (read_input("Visibility (PUBLIC/PRIVATE, Enter for all)> ",
+                           &input, &capacity) < 0) {
+                cJSON_Delete(request);
+                break;
+            }
+            if (input[0] != '\0' &&
+                cJSON_AddStringToObject(data, "visibility", input) == NULL) {
+                cJSON_Delete(request);
+                break;
+            }
+        } else if (strcmp(input, "GET_EVENT") == 0) {
+            if (read_input("EventId> ", &input, &capacity) < 0) {
+                cJSON_Delete(request);
+                break;
+            }
+            char *end;
+            errno = 0;
+            long long event_id = strtoll(input, &end, 10);
+            if (errno != 0 || end == input || *end != '\0') {
+                fprintf(stderr, "EventId must be an integer\n");
+                cJSON_Delete(request);
+                continue;
+            }
+            char id_json[32];
+            snprintf(id_json, sizeof(id_json), "%lld", event_id);
+            if (cJSON_AddRawToObject(data, "eventId", id_json) == NULL) {
                 cJSON_Delete(request);
                 break;
             }
