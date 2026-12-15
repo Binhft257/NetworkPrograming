@@ -39,6 +39,18 @@ int protocol_reply(Response *response, int code, const char *message,
     return 0;
 }
 
+//return 1 if valid, otherwise 0
+static int read_id(const cJSON *data, const char *name, sqlite3_int64 *id)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(data,name);
+    if (cJSON_IsNumber(item) == 0 || item->valuedouble < 1 || item->valuedouble >= (double)INT64_MAX)
+    {
+        return 0;
+    }
+    *id = (sqlite3_int64)item->valuedouble;
+    return (double)*id == item->valuedouble;
+}
+
 /* REGISTER and LOGIN use the same username/password input format. */
 static int valid_credentials_format(const cJSON *data, const cJSON *username,
                                     const cJSON *password)
@@ -334,6 +346,359 @@ static int get_event(Session *session, sqlite3 *db, const cJSON *data,
     return result;
 }
 
+static int delete_event(const Session *session, sqlite3 *db, const cJSON *data, Response *response)
+{
+    sqlite3_int64 event_id;
+    if(cJSON_GetArraySize(data) != 1 || read_id(data,"eventId",&event_id) == 0)
+    {
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+    }
+    if(session->user_id == -1)
+    {
+        return protocol_reply(response,CODE_NOT_LOGGED_IN,"NOT_LOGGED_IN", "null");
+    }
+    int result = database_delete_event(db,event_id,session->user_id);
+    if(result == SQLITE_DONE)
+    {
+        cJSON *event = NULL;
+        result = database_get_event(db,event_id,&event);
+        cJSON_Delete(event);
+        if(result == SQLITE_DONE)
+        {
+            return protocol_reply(response, CODE_EVENT_NOT_FOUND, "EVENT_NOT_FOUND", "null");
+        }else if (result == SQLITE_ROW)
+        {
+            return protocol_reply(response, CODE_NOT_EVENT_OWNER, "NOT_EVENT_OWNER", "null");
+        }
+    }
+    if(result != SQLITE_OK)
+    {
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+    }
+    return protocol_reply(response, CODE_OK, "EVENT_DELETED", "null");
+}
+
+/* List the friends of the account logged into this connection. */
+static int list_friends(const Session *session, sqlite3 *db, const cJSON *data,
+                        Response *response)
+{
+    if (cJSON_GetArraySize(data) != 0) {
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+    }
+    if (session->user_id == -1) {
+        return protocol_reply(response, CODE_NOT_LOGGED_IN, "NOT_LOGGED_IN", "null");
+    }
+
+    cJSON *friends = NULL;
+    if (database_list_friends(db, session->user_id, &friends) != SQLITE_OK) {
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+    }
+    char *data_json = cJSON_PrintUnformatted(friends);
+    cJSON_Delete(friends);
+    if (data_json == NULL) {
+        return -1;
+    }
+    int result = protocol_reply(response, CODE_OK, "FRIEND_LIST", data_json);
+    free(data_json);
+    return result;
+}
+
+/* Either of the two friends can remove the friendship. */
+static int remove_friend(const Session *session, sqlite3 *db, const cJSON *data,
+                         Response *response)
+{
+    sqlite3_int64 friend_id;
+    if (cJSON_GetArraySize(data) != 1 || read_id(data, "friendId", &friend_id) == 0) {
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+    }
+    if (session->user_id == -1) {
+        return protocol_reply(response, CODE_NOT_LOGGED_IN, "NOT_LOGGED_IN", "null");
+    }
+
+    int result = database_remove_friend(db, session->user_id, friend_id);
+    if (result == SQLITE_DONE) {
+        /* Nothing was deleted; find out why. */
+        result = database_user_exists(db, friend_id);
+        if (result == SQLITE_DONE) {
+            return protocol_reply(response, CODE_USER_NOT_FOUND, "USER_NOT_FOUND", "null");
+        }
+        if (result == SQLITE_ROW) {
+            return protocol_reply(response, CODE_NOT_FRIENDS, "NOT_FRIENDS", "null");
+        }
+    }
+    if (result != SQLITE_OK) {
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+    }
+    return protocol_reply(response, CODE_OK, "FRIEND_REMOVED", "null");
+}
+
+/* Send a friend request to the account with the given username. */
+static int send_friend_request(const Session *session, sqlite3 *db, const cJSON *data,
+                               Response *response)
+{
+    const cJSON *username = cJSON_GetObjectItemCaseSensitive(data, "username");
+    if (cJSON_GetArraySize(data) != 1 || cJSON_IsString(username) == 0 ||
+        username->valuestring[strspn(username->valuestring, " \t\r\n")] == '\0') {
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+    }
+    if (session->user_id == -1) {
+        return protocol_reply(response, CODE_NOT_LOGGED_IN, "NOT_LOGGED_IN", "null");
+    }
+
+    sqlite3_int64 receiver_id;
+    char password_hash[crypto_pwhash_STRBYTES];     /* required by the function, not used */
+    int result = database_find_user(db, username->valuestring, &receiver_id, password_hash);
+    if (result == SQLITE_DONE) {
+        return protocol_reply(response, CODE_USER_NOT_FOUND, "USER_NOT_FOUND", "null");
+    }
+    if (result != SQLITE_ROW) {
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+    }
+    if (receiver_id == session->user_id) {
+        return protocol_reply(response, CODE_CANNOT_FRIEND_SELF, "CANNOT_FRIEND_SELF", "null");
+    }
+
+    sqlite3_int64 request_id;
+    result = database_create_friend_request(db, session->user_id, receiver_id, &request_id);
+    if (result == SQLITE_DONE) {
+        return protocol_reply(response, CODE_ALREADY_FRIENDS, "ALREADY_FRIENDS", "null");
+    }
+    if (result == SQLITE_CONSTRAINT_UNIQUE) {
+        return protocol_reply(response, CODE_REQUEST_ALREADY_EXISTS,
+                              "REQUEST_ALREADY_EXISTS", "null");
+    }
+    if (result != SQLITE_OK) {
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+    }
+
+    char data_json[80];
+    snprintf(data_json, sizeof(data_json), "{\"friendRequestId\":%lld,\"status\":\"PENDING\"}",
+             (long long)request_id);
+    return protocol_reply(response, CODE_OK, "FRIEND_REQUEST_SENT", data_json);
+}
+
+/* Only the recipient can accept or reject a pending friend request. */
+static int respond_friend_request(const Session *session, sqlite3 *db, const cJSON *data,
+                                  Response *response)
+{
+    sqlite3_int64 request_id;
+    const cJSON *decision = cJSON_GetObjectItemCaseSensitive(data, "decision");
+    if (cJSON_GetArraySize(data) != 2 ||
+        read_id(data, "friendRequestId", &request_id) == 0 ||
+        cJSON_IsString(decision) == 0 ||
+        (strcmp(decision->valuestring, "ACCEPT") != 0 &&
+         strcmp(decision->valuestring, "REJECT") != 0)) {
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+    }
+    if (session->user_id == -1) {
+        return protocol_reply(response, CODE_NOT_LOGGED_IN, "NOT_LOGGED_IN", "null");
+    }
+
+    int accepted = strcmp(decision->valuestring, "ACCEPT") == 0;
+    int result = database_respond_friend_request(db, request_id, session->user_id,
+                                                 accepted ? "ACCEPTED" : "REJECTED");
+    if (result == SQLITE_DONE) {
+        /* Nothing was changed; find out why. */
+        sqlite3_int64 receiver_id;
+        result = database_get_friend_request_receiver(db, request_id, &receiver_id);
+        if (result == SQLITE_DONE) {
+            return protocol_reply(response, CODE_FRIEND_REQUEST_NOT_FOUND,
+                                  "FRIEND_REQUEST_NOT_FOUND", "null");
+        }
+        if (result == SQLITE_ROW && receiver_id != session->user_id) {
+            return protocol_reply(response, CODE_NOT_REQUEST_RECIPIENT,
+                                  "NOT_REQUEST_RECIPIENT", "null");
+        }
+        if (result == SQLITE_ROW) {
+            return protocol_reply(response, CODE_REQUEST_ALREADY_HANDLED,
+                                  "REQUEST_ALREADY_HANDLED", "null");
+        }
+    }
+    if (result != SQLITE_OK) {
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+    }
+    if (accepted) {
+        return protocol_reply(response, CODE_OK, "FRIEND_REQUEST_ACCEPTED",
+                              "{\"status\":\"ACCEPTED\"}");
+    }
+    return protocol_reply(response, CODE_OK, "FRIEND_REQUEST_REJECTED",
+                          "{\"status\":\"REJECTED\"}");
+}
+
+/* Only the owner can invite, and only their friends can be invited. */
+static int invite_to_event(const Session *session, sqlite3 *db, const cJSON *data,
+                           Response *response)
+{
+    sqlite3_int64 event_id, friend_id;
+    if (cJSON_GetArraySize(data) != 2 ||
+        read_id(data, "eventId", &event_id) == 0 ||
+        read_id(data, "friendId", &friend_id) == 0) {
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+    }
+    if (session->user_id == -1) {
+        return protocol_reply(response, CODE_NOT_LOGGED_IN, "NOT_LOGGED_IN", "null");
+    }
+
+    sqlite3_int64 invitation_id;
+    int result = database_create_invitation(db, event_id, session->user_id, friend_id,
+                                            &invitation_id);
+    if (result == SQLITE_CONSTRAINT_UNIQUE) {
+        return protocol_reply(response, CODE_ALREADY_INVITED, "ALREADY_INVITED", "null");
+    }
+    if (result == SQLITE_DONE) {
+        /* Nothing was inserted; find out why. First, check the event and its owner. */
+        sqlite3_int64 owner_id;
+        result = database_get_event_owner(db, event_id, &owner_id);
+        if (result == SQLITE_DONE) {
+            return protocol_reply(response, CODE_EVENT_NOT_FOUND, "EVENT_NOT_FOUND", "null");
+        }
+        if (result != SQLITE_ROW) {
+            return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+        }
+        if (owner_id != session->user_id) {
+            return protocol_reply(response, CODE_NOT_EVENT_OWNER, "NOT_EVENT_OWNER", "null");
+        }
+
+        /* Second, check the invited account. */
+        result = database_user_exists(db, friend_id);
+        if (result == SQLITE_DONE) {
+            return protocol_reply(response, CODE_USER_NOT_FOUND, "USER_NOT_FOUND", "null");
+        }
+        if (result != SQLITE_ROW) {
+            return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+        }
+
+        /* Third, the owner and the participants are already in the event. */
+        if (friend_id == owner_id) {
+            return protocol_reply(response, CODE_ALREADY_JOINED, "ALREADY_JOINED", "null");
+        }
+        result = database_is_participant(db, event_id, friend_id);
+        if (result == SQLITE_ROW) {
+            return protocol_reply(response, CODE_ALREADY_JOINED, "ALREADY_JOINED", "null");
+        }
+        /* The only condition left is the friendship. */
+        if (result == SQLITE_DONE) {
+            return protocol_reply(response, CODE_NOT_FRIENDS, "NOT_FRIENDS", "null");
+        }
+    }
+    if (result != SQLITE_OK) {
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+    }
+
+    char data_json[80];
+    snprintf(data_json, sizeof(data_json), "{\"invitationId\":%lld,\"status\":\"PENDING\"}",
+             (long long)invitation_id);
+    return protocol_reply(response, CODE_OK, "EVENT_INVITE_SENT", data_json);
+}
+
+/* Only the invitee can accept or reject a pending event invitation. */
+static int respond_event_invite(const Session *session, sqlite3 *db, const cJSON *data,
+                                Response *response)
+{
+    sqlite3_int64 invitation_id;
+    const cJSON *decision = cJSON_GetObjectItemCaseSensitive(data, "decision");
+    if (cJSON_GetArraySize(data) != 2 ||
+        read_id(data, "invitationId", &invitation_id) == 0 ||
+        cJSON_IsString(decision) == 0 ||
+        (strcmp(decision->valuestring, "ACCEPT") != 0 &&
+         strcmp(decision->valuestring, "REJECT") != 0)) {
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+    }
+    if (session->user_id == -1) {
+        return protocol_reply(response, CODE_NOT_LOGGED_IN, "NOT_LOGGED_IN", "null");
+    }
+
+    int accepted = strcmp(decision->valuestring, "ACCEPT") == 0;
+    int result = database_respond_invitation(db, invitation_id, session->user_id,
+                                             accepted ? "ACCEPTED" : "REJECTED");
+    if (result == SQLITE_DONE) {
+        /* Nothing was changed; find out why. */
+        sqlite3_int64 receiver_id;
+        result = database_get_invitation_receiver(db, invitation_id, &receiver_id);
+        if (result == SQLITE_DONE) {
+            return protocol_reply(response, CODE_INVITATION_NOT_FOUND,
+                                  "INVITATION_NOT_FOUND", "null");
+        }
+        if (result == SQLITE_ROW && receiver_id != session->user_id) {
+            return protocol_reply(response, CODE_NOT_INVITEE, "NOT_INVITEE", "null");
+        }
+        if (result == SQLITE_ROW) {
+            return protocol_reply(response, CODE_INVITATION_ALREADY_HANDLED,
+                                  "INVITATION_ALREADY_HANDLED", "null");
+        }
+    }
+    if (result != SQLITE_OK) {
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+    }
+    if (accepted) {
+        return protocol_reply(response, CODE_OK, "EVENT_INVITE_ACCEPTED",
+                              "{\"status\":\"JOINED\"}");
+    }
+    return protocol_reply(response, CODE_OK, "EVENT_INVITE_REJECTED",
+                          "{\"status\":\"REJECTED\"}");
+}
+
+/* Only the owner can update an event; fields that are not sent keep their value. */
+static int update_event(const Session *session, sqlite3 *db, const cJSON *data,
+                        Response *response)
+{
+    const char *names[] = {"title", "startAt", "location", "visibility", "description"};
+    const char *values[5];
+    int count = 0;
+    for (int i = 0; i < 5; ++i) {
+        const cJSON *item = cJSON_GetObjectItemCaseSensitive(data, names[i]);
+        values[i] = NULL;
+        if (item != NULL) {
+            if (cJSON_IsString(item) == 0) {
+                return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+            }
+            values[i] = item->valuestring;
+            ++count;
+        }
+    }
+    const char *title = values[0];
+    const char *start_at = values[1];
+    const char *location = values[2];
+    const char *visibility = values[3];
+    const char *description = values[4];
+
+    /* Require eventId, at least one new value, and no unknown field. */
+    sqlite3_int64 event_id;
+    if (read_id(data, "eventId", &event_id) == 0 || count == 0 ||
+        cJSON_GetArraySize(data) != count + 1) {
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+    }
+    if ((title != NULL && title[strspn(title, " \t\r\n")] == '\0') ||
+        (location != NULL && location[strspn(location, " \t\r\n")] == '\0') ||
+        (start_at != NULL && valid_event_time(start_at) == 0) ||
+        (visibility != NULL && strcmp(visibility, "PUBLIC") != 0 &&
+         strcmp(visibility, "PRIVATE") != 0)) {
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+    }
+    if (session->user_id == -1) {
+        return protocol_reply(response, CODE_NOT_LOGGED_IN, "NOT_LOGGED_IN", "null");
+    }
+
+    int result = database_update_event(db, event_id, session->user_id, title, start_at,
+                                       location, visibility, description);
+    if (result == SQLITE_DONE) {
+        /* Nothing was updated; find out why. */
+        cJSON *event = NULL;
+        result = database_get_event(db, event_id, &event);
+        cJSON_Delete(event);
+        if (result == SQLITE_DONE) {
+            return protocol_reply(response, CODE_EVENT_NOT_FOUND, "EVENT_NOT_FOUND", "null");
+        }
+        if (result == SQLITE_ROW) {
+            return protocol_reply(response, CODE_NOT_EVENT_OWNER, "NOT_EVENT_OWNER", "null");
+        }
+    }
+    if (result != SQLITE_OK) {
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+    }
+    return protocol_reply(response, CODE_OK, "EVENT_UPDATED", "null");
+}
+
 /**
  * @function protocol_process: Validate a JSON request and dispatch its command.
  * @param session: Connection whose login state is checked or updated.
@@ -408,6 +773,22 @@ int protocol_process(Session *session, sqlite3 *db, const char *request,
         result = list_events(session, db, data, response);
     } else if (strcmp(response->request_command, "GET_EVENT") == 0) {
         result = get_event(session, db, data, response);
+    } else if (strcmp(response->request_command, "DELETE_EVENT") == 0) {
+        result = delete_event(session, db, data, response);
+    } else if (strcmp(response->request_command, "UPDATE_EVENT") == 0) {
+        result = update_event(session, db, data, response);
+    } else if (strcmp(response->request_command, "LIST_FRIENDS") == 0) {
+        result = list_friends(session, db, data, response);
+    } else if (strcmp(response->request_command, "REMOVE_FRIEND") == 0) {
+        result = remove_friend(session, db, data, response);
+    } else if (strcmp(response->request_command, "SEND_FRIEND_REQUEST") == 0) {
+        result = send_friend_request(session, db, data, response);
+    } else if (strcmp(response->request_command, "RESPOND_FRIEND_REQUEST") == 0) {
+        result = respond_friend_request(session, db, data, response);
+    } else if (strcmp(response->request_command, "INVITE_TO_EVENT") == 0) {
+        result = invite_to_event(session, db, data, response);
+    } else if (strcmp(response->request_command, "RESPOND_EVENT_INVITE") == 0) {
+        result = respond_event_invite(session, db, data, response);
     } else {
         strcpy(response->request_command, "-");
         result = protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");

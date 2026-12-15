@@ -311,3 +311,507 @@ int database_get_event(sqlite3 *db, sqlite3_int64 event_id, cJSON **event)
     pthread_mutex_unlock(&database_mutex);
     return result;
 }
+
+int database_delete_event(sqlite3 *db, sqlite3_int64 event_id, sqlite3_int64 user_id)
+{
+    // Code database to delete an event if the owner match with the user_id. Returns SQLITE_OK on success, SQLITE_DONE if not found or not owner, or another SQLite error code.
+    const char *sql = "DELETE FROM events WHERE eventId = ? AND ownerId = ?;";
+    sqlite3_stmt *statement = NULL;
+
+    pthread_mutex_lock(&database_mutex);
+    // sqlite3_prepare_v2 is use to translate the sql statement into a bytecode that can be executed by the SQLite engine.
+    // The third parameter is auto read to the end of the string, the fourth parameter is a pointer to a parameter which can be used to understood as the SQLite code after translatation.
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 1, event_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 2, user_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+        //sqlite3_step return SQLITE_DONE if the statement has been executed successfully and no more rows are available. 
+        //SQLITE_ROW if there is a row available. SQLITE_BUSY if the database is locked. SQLITE_ERROR if there is an error.
+        if (result == SQLITE_DONE && sqlite3_changes(db) == 1) {
+            result = SQLITE_OK;
+        }
+    }
+    sqlite3_finalize(statement);
+    pthread_mutex_unlock(&database_mutex);
+    return result;
+}
+
+/* Build {"userId":...,"username":...} from the current row. */
+static cJSON *friend_from_row(sqlite3_stmt *statement)
+{
+    cJSON *item = cJSON_CreateObject();
+    char id_json[32];
+    snprintf(id_json, sizeof(id_json), "%lld",
+             (long long)sqlite3_column_int64(statement, 0));
+    if (cJSON_AddRawToObject(item, "userId", id_json) == NULL ||
+        cJSON_AddStringToObject(item, "username",
+            (const char *)sqlite3_column_text(statement, 1)) == NULL) {
+        cJSON_Delete(item);
+        return NULL;
+    }
+    return item;
+}
+
+int database_list_friends(sqlite3 *db, sqlite3_int64 user_id, cJSON **friends)
+{
+    /* The user may be in either column; select the person in the other one. */
+    const char *sql = "SELECT u.userId, u.username "
+                      "FROM users AS u JOIN friendships AS f "
+                      "ON (f.userId1 = ? AND f.userId2 = u.userId) "
+                      "OR (f.userId2 = ? AND f.userId1 = u.userId) "
+                      "ORDER BY u.username;";
+    sqlite3_stmt *statement = NULL;
+    *friends = cJSON_CreateArray();
+    if (*friends == NULL) {
+        return SQLITE_NOMEM;
+    }
+
+    pthread_mutex_lock(&database_mutex);
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 1, user_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 2, user_id);
+    }
+    if (result == SQLITE_OK) {
+        while ((result = sqlite3_step(statement)) == SQLITE_ROW) {
+            cJSON *item = friend_from_row(statement);
+            if (item == NULL || cJSON_AddItemToArray(*friends, item) == 0) {
+                cJSON_Delete(item);
+                result = SQLITE_NOMEM;
+                break;
+            }
+        }
+        if (result == SQLITE_DONE) {
+            result = SQLITE_OK;
+        }
+    }
+    sqlite3_finalize(statement);
+    pthread_mutex_unlock(&database_mutex);
+    if (result != SQLITE_OK) {
+        cJSON_Delete(*friends);
+        *friends = NULL;
+    }
+    return result;
+}
+
+int database_user_exists(sqlite3 *db, sqlite3_int64 user_id)
+{
+    const char *sql = "SELECT userId FROM users WHERE userId = ?;";
+    sqlite3_stmt *statement = NULL;
+
+    pthread_mutex_lock(&database_mutex);
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 1, user_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+    }
+    sqlite3_finalize(statement);
+    pthread_mutex_unlock(&database_mutex);
+    return result;
+}
+
+int database_remove_friend(sqlite3 *db, sqlite3_int64 user_id, sqlite3_int64 friend_id)
+{
+    const char *sql = "DELETE FROM friendships WHERE userId1 = ? AND userId2 = ?;";
+    sqlite3_stmt *statement = NULL;
+    /* friendships always stores the smaller ID first. */
+    sqlite3_int64 smaller_id = user_id < friend_id ? user_id : friend_id;
+    sqlite3_int64 larger_id = user_id < friend_id ? friend_id : user_id;
+
+    pthread_mutex_lock(&database_mutex);
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 1, smaller_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 2, larger_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+        if (result == SQLITE_DONE && sqlite3_changes(db) == 1) {
+            result = SQLITE_OK;
+        }
+    }
+    sqlite3_finalize(statement);
+    pthread_mutex_unlock(&database_mutex);
+    return result;
+}
+
+int database_create_friend_request(sqlite3 *db, sqlite3_int64 sender_id,
+                                   sqlite3_int64 receiver_id, sqlite3_int64 *request_id)
+{
+    /* Insert nothing when the two users are already friends. */
+    const char *sql = "INSERT INTO friend_requests (senderId, receiverId) "
+                      "SELECT ?, ? WHERE NOT EXISTS "
+                      "(SELECT 1 FROM friendships WHERE userId1 = ? AND userId2 = ?);";
+    sqlite3_stmt *statement = NULL;
+    sqlite3_int64 smaller_id = sender_id < receiver_id ? sender_id : receiver_id;
+    sqlite3_int64 larger_id = sender_id < receiver_id ? receiver_id : sender_id;
+
+    pthread_mutex_lock(&database_mutex);
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 1, sender_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 2, receiver_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 3, smaller_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 4, larger_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+        if (result == SQLITE_DONE) {
+            if (sqlite3_changes(db) == 1) {
+                *request_id = sqlite3_last_insert_rowid(db);
+                result = SQLITE_OK;
+            }
+        } else {
+            /* Distinguish a duplicate pending request from other errors. */
+            result = sqlite3_extended_errcode(db);
+        }
+    }
+    sqlite3_finalize(statement);
+    pthread_mutex_unlock(&database_mutex);
+    return result;
+}
+
+/* Change a pending request's status. The caller holds database_mutex. */
+static int set_friend_request_status(sqlite3 *db, sqlite3_int64 request_id,
+                                     sqlite3_int64 user_id, const char *status)
+{
+    const char *sql = "UPDATE friend_requests SET status = ? "
+                      "WHERE friendRequestId = ? AND receiverId = ? AND status = 'PENDING';";
+    sqlite3_stmt *statement = NULL;
+
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 1, status, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 2, request_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 3, user_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+        if (result == SQLITE_DONE && sqlite3_changes(db) == 1) {
+            result = SQLITE_OK;
+        }
+    }
+    sqlite3_finalize(statement);
+    return result;
+}
+
+/* Make the two users of a request friends. The caller holds database_mutex. */
+static int add_friendship(sqlite3 *db, sqlite3_int64 request_id)
+{
+    const char *sql = "INSERT OR IGNORE INTO friendships (userId1, userId2) "
+                      "SELECT min(senderId, receiverId), max(senderId, receiverId) "
+                      "FROM friend_requests WHERE friendRequestId = ?;";
+    sqlite3_stmt *statement = NULL;
+
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 1, request_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+        if (result == SQLITE_DONE) {
+            result = SQLITE_OK;
+        }
+    }
+    sqlite3_finalize(statement);
+    return result;
+}
+
+int database_respond_friend_request(sqlite3 *db, sqlite3_int64 request_id,
+                                    sqlite3_int64 user_id, const char *status)
+{
+    pthread_mutex_lock(&database_mutex);
+    /* Both tables change together, or neither of them does. */
+    int result = sqlite3_exec(db, "BEGIN;", NULL, NULL, NULL);
+    if (result != SQLITE_OK) {
+        pthread_mutex_unlock(&database_mutex);
+        return result;
+    }
+
+    result = set_friend_request_status(db, request_id, user_id, status);
+    if (result == SQLITE_OK && strcmp(status, "ACCEPTED") == 0) {
+        result = add_friendship(db, request_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL);
+    }
+    if (result != SQLITE_OK) {
+        sqlite3_exec(db, "ROLLBACK;", NULL, NULL, NULL);
+    }
+    pthread_mutex_unlock(&database_mutex);
+    return result;
+}
+
+int database_get_friend_request_receiver(sqlite3 *db, sqlite3_int64 request_id,
+                                         sqlite3_int64 *receiver_id)
+{
+    const char *sql = "SELECT receiverId FROM friend_requests WHERE friendRequestId = ?;";
+    sqlite3_stmt *statement = NULL;
+
+    pthread_mutex_lock(&database_mutex);
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 1, request_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+        if (result == SQLITE_ROW) {
+            *receiver_id = sqlite3_column_int64(statement, 0);
+        }
+    }
+    sqlite3_finalize(statement);
+    pthread_mutex_unlock(&database_mutex);
+    return result;
+}
+
+int database_get_event_owner(sqlite3 *db, sqlite3_int64 event_id, sqlite3_int64 *owner_id)
+{
+    const char *sql = "SELECT ownerId FROM events WHERE eventId = ?;";
+    sqlite3_stmt *statement = NULL;
+
+    pthread_mutex_lock(&database_mutex);
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 1, event_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+        if (result == SQLITE_ROW) {
+            *owner_id = sqlite3_column_int64(statement, 0);
+        }
+    }
+    sqlite3_finalize(statement);
+    pthread_mutex_unlock(&database_mutex);
+    return result;
+}
+
+int database_is_participant(sqlite3 *db, sqlite3_int64 event_id, sqlite3_int64 user_id)
+{
+    const char *sql = "SELECT userId FROM event_participants WHERE eventId = ? AND userId = ?;";
+    sqlite3_stmt *statement = NULL;
+
+    pthread_mutex_lock(&database_mutex);
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 1, event_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 2, user_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+    }
+    sqlite3_finalize(statement);
+    pthread_mutex_unlock(&database_mutex);
+    return result;
+}
+
+int database_create_invitation(sqlite3 *db, sqlite3_int64 event_id, sqlite3_int64 sender_id,
+                               sqlite3_int64 receiver_id, sqlite3_int64 *invitation_id)
+{
+    /* ?1 = event, ?2 = sender, ?3 = receiver. Insert only when the sender owns
+     * the event, the two users are friends, and the receiver has not joined. */
+    const char *sql = "INSERT INTO event_invitations (eventId, senderId, receiverId) "
+                      "SELECT ?1, ?2, ?3 "
+                      "WHERE EXISTS (SELECT 1 FROM events "
+                      "WHERE eventId = ?1 AND ownerId = ?2) "
+                      "AND EXISTS (SELECT 1 FROM friendships "
+                      "WHERE userId1 = min(?2, ?3) AND userId2 = max(?2, ?3)) "
+                      "AND NOT EXISTS (SELECT 1 FROM event_participants "
+                      "WHERE eventId = ?1 AND userId = ?3);";
+    sqlite3_stmt *statement = NULL;
+
+    pthread_mutex_lock(&database_mutex);
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 1, event_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 2, sender_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 3, receiver_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+        if (result == SQLITE_DONE) {
+            if (sqlite3_changes(db) == 1) {
+                *invitation_id = sqlite3_last_insert_rowid(db);
+                result = SQLITE_OK;
+            }
+        } else {
+            /* Distinguish a duplicate pending invitation from other errors. */
+            result = sqlite3_extended_errcode(db);
+        }
+    }
+    sqlite3_finalize(statement);
+    pthread_mutex_unlock(&database_mutex);
+    return result;
+}
+
+/* Change a pending invitation's status. The caller holds database_mutex. */
+static int set_invitation_status(sqlite3 *db, sqlite3_int64 invitation_id,
+                                 sqlite3_int64 user_id, const char *status)
+{
+    const char *sql = "UPDATE event_invitations SET status = ? "
+                      "WHERE invitationId = ? AND receiverId = ? AND status = 'PENDING';";
+    sqlite3_stmt *statement = NULL;
+
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 1, status, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 2, invitation_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 3, user_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+        if (result == SQLITE_DONE && sqlite3_changes(db) == 1) {
+            result = SQLITE_OK;
+        }
+    }
+    sqlite3_finalize(statement);
+    return result;
+}
+
+/* Add the invitee to the event. The caller holds database_mutex. */
+static int add_invited_participant(sqlite3 *db, sqlite3_int64 invitation_id)
+{
+    const char *sql = "INSERT OR IGNORE INTO event_participants (eventId, userId) "
+                      "SELECT eventId, receiverId "
+                      "FROM event_invitations WHERE invitationId = ?;";
+    sqlite3_stmt *statement = NULL;
+
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 1, invitation_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+        if (result == SQLITE_DONE) {
+            result = SQLITE_OK;
+        }
+    }
+    sqlite3_finalize(statement);
+    return result;
+}
+
+int database_respond_invitation(sqlite3 *db, sqlite3_int64 invitation_id,
+                                sqlite3_int64 user_id, const char *status)
+{
+    pthread_mutex_lock(&database_mutex);
+    /* Both tables change together, or neither of them does. */
+    int result = sqlite3_exec(db, "BEGIN;", NULL, NULL, NULL);
+    if (result != SQLITE_OK) {
+        pthread_mutex_unlock(&database_mutex);
+        return result;
+    }
+
+    result = set_invitation_status(db, invitation_id, user_id, status);
+    if (result == SQLITE_OK && strcmp(status, "ACCEPTED") == 0) {
+        result = add_invited_participant(db, invitation_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL);
+    }
+    if (result != SQLITE_OK) {
+        sqlite3_exec(db, "ROLLBACK;", NULL, NULL, NULL);
+    }
+    pthread_mutex_unlock(&database_mutex);
+    return result;
+}
+
+int database_get_invitation_receiver(sqlite3 *db, sqlite3_int64 invitation_id,
+                                     sqlite3_int64 *receiver_id)
+{
+    const char *sql = "SELECT receiverId FROM event_invitations WHERE invitationId = ?;";
+    sqlite3_stmt *statement = NULL;
+
+    pthread_mutex_lock(&database_mutex);
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 1, invitation_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+        if (result == SQLITE_ROW) {
+            *receiver_id = sqlite3_column_int64(statement, 0);
+        }
+    }
+    sqlite3_finalize(statement);
+    pthread_mutex_unlock(&database_mutex);
+    return result;
+}
+
+int database_update_event(sqlite3 *db, sqlite3_int64 event_id, sqlite3_int64 user_id,
+                          const char *title, const char *start_at, const char *location,
+                          const char *visibility, const char *description)
+{
+    /* COALESCE keeps the old value when the new one is NULL. */
+    const char *sql = "UPDATE events SET "
+                      "title = COALESCE(?, title), "
+                      "startAt = COALESCE(?, startAt), "
+                      "location = COALESCE(?, location), "
+                      "visibility = COALESCE(?, visibility), "
+                      "description = COALESCE(?, description) "
+                      "WHERE eventId = ? AND ownerId = ?;";
+    sqlite3_stmt *statement = NULL;
+
+    pthread_mutex_lock(&database_mutex);
+    int result = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
+    /* sqlite3_bind_text stores SQL NULL when the text pointer is NULL. */
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 1, title, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 2, start_at, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 3, location, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 4, visibility, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 5, description, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 6, event_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_int64(statement, 7, user_id);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_step(statement);
+        if (result == SQLITE_DONE && sqlite3_changes(db) == 1) {
+            result = SQLITE_OK;
+        }
+    }
+    sqlite3_finalize(statement);
+    pthread_mutex_unlock(&database_mutex);
+    return result;
+}

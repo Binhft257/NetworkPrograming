@@ -34,6 +34,40 @@ static int read_field(cJSON *data, const char *name, const char *prompt,
     return 0;
 }
 
+/* Read an optional string field; Enter leaves it out of the request. */
+static int read_optional_field(cJSON *data, const char *name, const char *prompt,
+                               char **input, size_t *capacity)
+{
+    if (read_input(prompt, input, capacity) < 0) {
+        return -1;
+    }
+    if ((*input)[0] != '\0' && cJSON_AddStringToObject(data, name, *input) == NULL) {
+        return -1;
+    }
+    return 0;
+}
+
+/* Read an integer ID; ask again until the input is an integer. */
+static int read_id_field(cJSON *data, const char *name, const char *prompt,
+                         char **input, size_t *capacity)
+{
+    for (;;) {
+        if (read_input(prompt, input, capacity) < 0) {
+            return -1;
+        }
+        char *end;
+        errno = 0;
+        long long id = strtoll(*input, &end, 10);
+        if (errno != 0 || end == *input || *end != '\0') {
+            fprintf(stderr, "%s must be an integer\n", name);
+            continue;
+        }
+        char id_json[32];
+        snprintf(id_json, sizeof(id_json), "%lld", id);
+        return cJSON_AddRawToObject(data, name, id_json) == NULL ? -1 : 0;
+    }
+}
+
 static int send_all(int socket_fd, const char *text)
 {
     size_t length = strlen(text);
@@ -139,7 +173,7 @@ int main(int argc, char *argv[])
                 cJSON_Delete(request);
                 break;
             }
-        } else if (strcmp(input, "GET_EVENT") == 0) {
+        } else if (strcmp(input, "GET_EVENT") == 0 || strcmp(input, "DELETE_EVENT") == 0) {
             if (read_input("EventId> ", &input, &capacity) < 0) {
                 cJSON_Delete(request);
                 break;
@@ -155,6 +189,52 @@ int main(int argc, char *argv[])
             char id_json[32];
             snprintf(id_json, sizeof(id_json), "%lld", event_id);
             if (cJSON_AddRawToObject(data, "eventId", id_json) == NULL) {
+                cJSON_Delete(request);
+                break;
+            }
+        } else if (strcmp(input, "UPDATE_EVENT") == 0) {
+            if (read_id_field(data, "eventId", "EventId> ", &input, &capacity) < 0 ||
+                read_optional_field(data, "title", "New title (Enter to keep)> ",
+                                    &input, &capacity) < 0 ||
+                read_optional_field(data, "startAt", "New startAt (Enter to keep)> ",
+                                    &input, &capacity) < 0 ||
+                read_optional_field(data, "location", "New location (Enter to keep)> ",
+                                    &input, &capacity) < 0 ||
+                read_optional_field(data, "visibility", "New visibility (Enter to keep)> ",
+                                    &input, &capacity) < 0 ||
+                read_optional_field(data, "description", "New description (Enter to keep)> ",
+                                    &input, &capacity) < 0) {
+                cJSON_Delete(request);
+                break;
+            }
+        } else if (strcmp(input, "SEND_FRIEND_REQUEST") == 0) {
+            if (read_field(data, "username", "Friend username> ", &input, &capacity) < 0) {
+                cJSON_Delete(request);
+                break;
+            }
+        } else if (strcmp(input, "RESPOND_FRIEND_REQUEST") == 0) {
+            if (read_id_field(data, "friendRequestId", "FriendRequestId> ",
+                              &input, &capacity) < 0 ||
+                read_field(data, "decision", "Decision (ACCEPT/REJECT)> ",
+                           &input, &capacity) < 0) {
+                cJSON_Delete(request);
+                break;
+            }
+        } else if (strcmp(input, "INVITE_TO_EVENT") == 0) {
+            if (read_id_field(data, "eventId", "EventId> ", &input, &capacity) < 0 ||
+                read_id_field(data, "friendId", "FriendId> ", &input, &capacity) < 0) {
+                cJSON_Delete(request);
+                break;
+            }
+        } else if (strcmp(input, "RESPOND_EVENT_INVITE") == 0) {
+            if (read_id_field(data, "invitationId", "InvitationId> ", &input, &capacity) < 0 ||
+                read_field(data, "decision", "Decision (ACCEPT/REJECT)> ",
+                           &input, &capacity) < 0) {
+                cJSON_Delete(request);
+                break;
+            }
+        } else if (strcmp(input, "REMOVE_FRIEND") == 0) {
+            if (read_id_field(data, "friendId", "FriendId> ", &input, &capacity) < 0) {
                 cJSON_Delete(request);
                 break;
             }

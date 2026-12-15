@@ -38,4 +38,56 @@ int database_list_events(sqlite3 *db, const char *visibility, cJSON **events);
 /* SQLITE_ROW: caller deletes the JSON object. SQLITE_DONE: event does not exist. */
 int database_get_event(sqlite3 *db, sqlite3_int64 event_id, cJSON **event);
 
+int database_delete_event(sqlite3 *db, sqlite3_int64 event_id, sqlite3_int64 user_id); // delete event if the owner matches, returns SQLITE_OK on success, SQLITE_DONE if not found or not owner, or another SQLite error code.
+
+/* On SQLITE_OK, caller deletes the JSON array. */
+int database_list_friends(sqlite3 *db, sqlite3_int64 user_id, cJSON **friends);
+
+/* SQLITE_ROW: the account exists. SQLITE_DONE: it does not. */
+int database_user_exists(sqlite3 *db, sqlite3_int64 user_id);
+
+/* SQLITE_OK: friendship removed. SQLITE_DONE: the two users are not friends. */
+int database_remove_friend(sqlite3 *db, sqlite3_int64 user_id, sqlite3_int64 friend_id);
+
+/* SQLITE_OK: request_id receives the new ID. SQLITE_DONE: already friends.
+ * SQLITE_CONSTRAINT_UNIQUE: a request is already pending between the two users. */
+int database_create_friend_request(sqlite3 *db, sqlite3_int64 sender_id,
+                                   sqlite3_int64 receiver_id, sqlite3_int64 *request_id);
+
+/* status is "ACCEPTED" or "REJECTED"; accepting also creates the friendship.
+ * SQLITE_DONE: no pending request with this ID was sent to user_id. */
+int database_respond_friend_request(sqlite3 *db, sqlite3_int64 request_id,
+                                    sqlite3_int64 user_id, const char *status);
+
+/* SQLITE_ROW: receiver_id is filled. SQLITE_DONE: the request does not exist. */
+int database_get_friend_request_receiver(sqlite3 *db, sqlite3_int64 request_id,
+                                         sqlite3_int64 *receiver_id);
+
+/* SQLITE_ROW: owner_id is filled. SQLITE_DONE: the event does not exist. */
+int database_get_event_owner(sqlite3 *db, sqlite3_int64 event_id, sqlite3_int64 *owner_id);
+
+/* SQLITE_ROW: the user has joined the event. SQLITE_DONE: the user has not. */
+int database_is_participant(sqlite3 *db, sqlite3_int64 event_id, sqlite3_int64 user_id);
+
+/* SQLITE_OK: invitation_id receives the new ID.
+ * SQLITE_DONE: sender_id does not own the event, or the receiver is not a friend
+ * or has already joined. SQLITE_CONSTRAINT_UNIQUE: an invitation is already pending. */
+int database_create_invitation(sqlite3 *db, sqlite3_int64 event_id, sqlite3_int64 sender_id,
+                               sqlite3_int64 receiver_id, sqlite3_int64 *invitation_id);
+
+/* status is "ACCEPTED" or "REJECTED"; accepting also adds the participant.
+ * SQLITE_DONE: no pending invitation with this ID was sent to user_id. */
+int database_respond_invitation(sqlite3 *db, sqlite3_int64 invitation_id,
+                                sqlite3_int64 user_id, const char *status);
+
+/* SQLITE_ROW: receiver_id is filled. SQLITE_DONE: the invitation does not exist. */
+int database_get_invitation_receiver(sqlite3 *db, sqlite3_int64 invitation_id,
+                                     sqlite3_int64 *receiver_id);
+
+/* A NULL text keeps the old value. SQLITE_OK: updated.
+ * SQLITE_DONE: the event does not exist or user_id is not its owner. */
+int database_update_event(sqlite3 *db, sqlite3_int64 event_id, sqlite3_int64 user_id,
+                          const char *title, const char *start_at, const char *location,
+                          const char *visibility, const char *description);
+
 #endif
