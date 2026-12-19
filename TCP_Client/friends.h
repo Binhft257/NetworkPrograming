@@ -3,12 +3,10 @@
 
 #include "app.h"
 
-/* Pages for friends, invitations and join requests, and the buttons that act
- * on the event selected in the event list. Build after events_build_pages. */
-void friends_build_pages(App *app);
-/* gui.c passes only 200 responses. Returns FALSE for commands of other pages. */
-gboolean friends_handle_response(App *app, const char *command, const cJSON *response);
-void friends_reset(App *app);
-void friends_free(App *app);
+void build_friends(App *app);
+void load_pending(App *app);
+void show_friends(App *app, const cJSON *friends);
+void show_pending(App *app, const cJSON *items);
+void notify_user(App *app, const cJSON *message);
 
 #endif

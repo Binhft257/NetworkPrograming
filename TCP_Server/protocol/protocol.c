@@ -1,5 +1,6 @@
 #include "protocol.h"
 #include "../database/database.h"
+#include <ctype.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -105,17 +106,38 @@ static int get_pending(const Session *session, sqlite3 *db, const cJSON *data,
 int protocol_process(Session *session, sqlite3 *db, const char *request,
                      size_t length, Response *response)
 {
-    /* Reject NUL characters that could truncate command names or JSON strings. */
+    /* Check JSON syntax that cJSON accepts too loosely. */
+    int in_string = 0;
     for (size_t i = 0; i < length; ++i) {
         unsigned char c = (unsigned char)request[i];
-        if (c < 32 && c != '\t' && c != '\r' && c != '\n') {
+        if (c < 32 && (in_string || (c != '\t' && c != '\r' && c != '\n'))) {
             return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
         }
-        if (c == '\\') {
+        if (c == '"') {
+            in_string = !in_string;
+        } else if (in_string && c == '\\') {
+            /* Reject embedded NUL and skip escaped quotes and backslashes. */
             if (length - i >= 6 && memcmp(request + i, "\\u0000", 6) == 0) {
                 return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
             }
             ++i;
+        } else if (!in_string && isdigit(c)) {
+            /* Only the integer part forbids leading zeros. */
+            if (c == '0' && i + 1 < length && isdigit((unsigned char)request[i + 1])) {
+                return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+            }
+            while (i + 1 < length) {
+                unsigned char next = (unsigned char)request[i + 1];
+                if (next == '.') {
+                    if (i + 2 >= length || !isdigit((unsigned char)request[i + 2])) {
+                        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+                    }
+                } else if (!isdigit(next) && next != 'e' && next != 'E' &&
+                           next != '+' && next != '-') {
+                    break;
+                }
+                ++i;
+            }
         }
     }
 

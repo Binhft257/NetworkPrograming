@@ -170,15 +170,36 @@ static int wait_for_command(int socket_fd)
 /* Type account or event commands and print the server response. */
 int main(int argc, char *argv[])
 {
-    (void)argc;
+    if (argc != 3) {
+        fprintf(stderr, "Usage: %s IPv4 port\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+    char *end;
+    long port = strtol(argv[2], &end, 10);
+    if (argv[2][0] < '0' || argv[2][0] > '9' || *end != '\0' || port < 1 || port > 65535) {
+        fprintf(stderr, "Invalid port (expected 1-65535)\n");
+        return EXIT_FAILURE;
+    }
+
     signal(SIGPIPE, SIG_IGN);
     struct sockaddr_in server = {0};
     server.sin_family = AF_INET;
-    server.sin_port = htons((unsigned short)atoi(argv[2]));
-    inet_pton(AF_INET, argv[1], &server.sin_addr);
+    server.sin_port = htons((unsigned short)port);
+    if (inet_pton(AF_INET, argv[1], &server.sin_addr) != 1) {
+        fprintf(stderr, "Invalid IPv4 address\n");
+        return EXIT_FAILURE;
+    }
 
     int socket_fd = socket(AF_INET, SOCK_STREAM, 0);
-    connect(socket_fd, (struct sockaddr *)&server, sizeof(server));
+    if (socket_fd < 0) {
+        perror("socket");
+        return EXIT_FAILURE;
+    }
+    if (connect(socket_fd, (struct sockaddr *)&server, sizeof(server)) < 0) {
+        perror("connect");
+        close(socket_fd);
+        return EXIT_FAILURE;
+    }
 
     char *input = NULL;
     size_t capacity = 0;
