@@ -5,6 +5,7 @@
 #include "network.h"
 
 typedef struct EventsView EventsView;
+typedef struct FriendsView FriendsView;
 
 /* One App belongs to one window and one TCP connection. */
 typedef struct App {
@@ -25,6 +26,7 @@ typedef struct App {
     GtkWidget *logout_button;
     GtkWidget *notification_view;
     EventsView *events;
+    FriendsView *friends;
     gint64 user_id;                 /* -1 means not logged in */
 } App;
 

@@ -3,11 +3,11 @@ CPPFLAGS = -D_POSIX_C_SOURCE=200809L -DCJSON_NESTING_LIMIT=64 -Ithird_party/cjso
 CFLAGS = -std=c11 -O2 -Wall -Wextra -Wpedantic
 LDLIBS = -lsqlite3 -lsodium -lm
 
-SOURCES = TCP_Server/server.c TCP_Server/session.c TCP_Server/protocol.c TCP_Server/database.c third_party/cjson/cJSON.c
-HEADERS = TCP_Server/session.h TCP_Server/protocol.h TCP_Server/database.h third_party/cjson/cJSON.h
+SOURCES = TCP_Server/server.c TCP_Server/session.c TCP_Server/protocol.c TCP_Server/database.c TCP_Server/online.c third_party/cjson/cJSON.c
+HEADERS = TCP_Server/session.h TCP_Server/protocol.h TCP_Server/database.h TCP_Server/online.h third_party/cjson/cJSON.h
 
-GUI_SOURCES = TCP_Client/gui.c TCP_Client/network.c TCP_Client/events.c third_party/cjson/cJSON.c
-GUI_HEADERS = TCP_Client/app.h TCP_Client/network.h TCP_Client/events.h third_party/cjson/cJSON.h
+GUI_SOURCES = TCP_Client/gui.c TCP_Client/network.c TCP_Client/events.c TCP_Client/friends.c third_party/cjson/cJSON.c
+GUI_HEADERS = TCP_Client/app.h TCP_Client/network.h TCP_Client/events.h TCP_Client/friends.h third_party/cjson/cJSON.h
 
 all: server client client_gui
 

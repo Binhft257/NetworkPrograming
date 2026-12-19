@@ -52,6 +52,8 @@ typedef struct Response {
     const char *message;
     char *text;                       /* allocated by protocol_reply; caller frees */
     size_t length;
+    const char *notify_event;         /* NOTIFICATION to send after the response, or NULL */
+    sqlite3_int64 notify_id;          /* ID of the request, invitation or join request */
 } Response;
 
 int protocol_reply(Response *response, int code, const char *message,

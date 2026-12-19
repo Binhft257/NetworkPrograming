@@ -361,6 +361,36 @@ gboolean events_handle_response(App *app, const char *command, const cJSON *resp
     return TRUE;
 }
 
+gint64 events_selected_id(App *app)
+{
+    GtkTreeSelection *selection = gtk_tree_view_get_selection(GTK_TREE_VIEW(app->events->tree));
+    GtkTreeModel *model;
+    GtkTreeIter iter;
+    if (!gtk_tree_selection_get_selected(selection, &model, &iter)) {
+        return 0;
+    }
+    gchar *id_text;
+    gtk_tree_model_get(model, &iter, EVENT_ID, &id_text, -1);
+    gint64 id = g_ascii_strtoll(id_text, NULL, 10);
+    g_free(id_text);
+    return id;
+}
+
+void events_add_actions(App *app, GtkWidget *actions)
+{
+    gtk_box_pack_start(GTK_BOX(app->events->list_page), actions, FALSE, FALSE, 0);
+}
+
+void events_refresh(App *app)
+{
+    request_list(app);
+}
+
+void events_show_feedback(App *app, const char *text)
+{
+    gtk_label_set_text(GTK_LABEL(app->events->feedback_label), text);
+}
+
 void events_reset(App *app)
 {
     EventsView *view = app->events;

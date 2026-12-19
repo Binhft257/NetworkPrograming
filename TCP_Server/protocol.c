@@ -1,5 +1,6 @@
 #include "protocol.h"
 #include "database.h"
+#include "online.h"
 #include "cJSON.h"
 
 #include <pthread.h>
@@ -175,7 +176,7 @@ static int login_user(Session *session, sqlite3 *db, const cJSON *data,
     snprintf(data_json, sizeof(data_json), "{\"userId\":%lld}", (long long)user_id);
     result = protocol_reply(response, CODE_OK, "LOGIN_SUCCESS", data_json);
     if (result == 0) {
-        session->user_id = user_id;
+        online_add(session, user_id);
     }
     return result;
 }
@@ -192,7 +193,7 @@ static int logout_user(Session *session, const cJSON *data, Response *response)
 
     int result = protocol_reply(response, CODE_OK, "LOGOUT_SUCCESS", "null");
     if (result == 0) {
-        session->user_id = -1;
+        online_remove(session);
     }
     return result;
 }
@@ -403,6 +404,36 @@ static int list_friends(const Session *session, sqlite3 *db, const cJSON *data,
     return result;
 }
 
+/* List what is waiting for the current user to answer. */
+static int get_pending(const Session *session, sqlite3 *db, const cJSON *data,
+                       Response *response)
+{
+    const cJSON *type = cJSON_GetObjectItemCaseSensitive(data, "type");
+    if (cJSON_GetArraySize(data) != 1 ||
+        cJSON_IsString(type) == 0 ||
+        (strcmp(type->valuestring, "FRIEND") != 0 &&
+         strcmp(type->valuestring, "EVENT_INVITE") != 0 &&
+         strcmp(type->valuestring, "JOIN_REQUEST") != 0)) {
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+    }
+    if (session->user_id == -1) {
+        return protocol_reply(response, CODE_NOT_LOGGED_IN, "NOT_LOGGED_IN", "null");
+    }
+
+    cJSON *items = NULL;
+    if (database_list_pending(db, session->user_id, type->valuestring, &items) != SQLITE_OK) {
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+    }
+    char *data_json = cJSON_PrintUnformatted(items);
+    cJSON_Delete(items);
+    if (data_json == NULL) {
+        return -1;
+    }
+    int result = protocol_reply(response, CODE_OK, "PENDING_LIST", data_json);
+    free(data_json);
+    return result;
+}
+
 /* Either of the two friends can remove the friendship. */
 static int remove_friend(const Session *session, sqlite3 *db, const cJSON *data,
                          Response *response)
@@ -474,6 +505,8 @@ static int send_friend_request(const Session *session, sqlite3 *db, const cJSON 
     char data_json[80];
     snprintf(data_json, sizeof(data_json), "{\"friendRequestId\":%lld,\"status\":\"PENDING\"}",
              (long long)request_id);
+    response->notify_event = "FRIEND_REQUEST_RECEIVED";
+    response->notify_id = request_id;
     return protocol_reply(response, CODE_OK, "FRIEND_REQUEST_SENT", data_json);
 }
 
@@ -517,6 +550,8 @@ static int respond_friend_request(const Session *session, sqlite3 *db, const cJS
     if (result != SQLITE_OK) {
         return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
     }
+    response->notify_event = accepted ? "FRIEND_REQUEST_ACCEPTED" : "FRIEND_REQUEST_REJECTED";
+    response->notify_id = request_id;
     if (accepted) {
         return protocol_reply(response, CODE_OK, "FRIEND_REQUEST_ACCEPTED",
                               "{\"status\":\"ACCEPTED\"}");
@@ -588,6 +623,8 @@ static int invite_to_event(const Session *session, sqlite3 *db, const cJSON *dat
     char data_json[80];
     snprintf(data_json, sizeof(data_json), "{\"invitationId\":%lld,\"status\":\"PENDING\"}",
              (long long)invitation_id);
+    response->notify_event = "EVENT_INVITE_RECEIVED";
+    response->notify_id = invitation_id;
     return protocol_reply(response, CODE_OK, "EVENT_INVITE_SENT", data_json);
 }
 
@@ -630,11 +667,109 @@ static int respond_event_invite(const Session *session, sqlite3 *db, const cJSON
     if (result != SQLITE_OK) {
         return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
     }
+    response->notify_event = accepted ? "EVENT_INVITE_ACCEPTED" : "EVENT_INVITE_REJECTED";
+    response->notify_id = invitation_id;
     if (accepted) {
         return protocol_reply(response, CODE_OK, "EVENT_INVITE_ACCEPTED",
                               "{\"status\":\"JOINED\"}");
     }
     return protocol_reply(response, CODE_OK, "EVENT_INVITE_REJECTED",
+                          "{\"status\":\"REJECTED\"}");
+}
+
+/* Join a PUBLIC event immediately, or ask the owner of a PRIVATE event. */
+static int request_join_event(const Session *session, sqlite3 *db, const cJSON *data,
+                              Response *response)
+{
+    sqlite3_int64 event_id;
+    if (cJSON_GetArraySize(data) != 1 || read_id(data, "eventId", &event_id) == 0) {
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+    }
+    if (session->user_id == -1) {
+        return protocol_reply(response, CODE_NOT_LOGGED_IN, "NOT_LOGGED_IN", "null");
+    }
+
+    sqlite3_int64 request_id;
+    int result = database_request_join(db, event_id, session->user_id, &request_id);
+    if (result == SQLITE_CONSTRAINT_UNIQUE) {
+        return protocol_reply(response, CODE_JOIN_REQUEST_ALREADY_EXISTS,
+                              "JOIN_REQUEST_ALREADY_EXISTS", "null");
+    }
+    if (result == SQLITE_DONE) {
+        /* Nothing was inserted; find out why. */
+        sqlite3_int64 owner_id;
+        result = database_get_event_owner(db, event_id, &owner_id);
+        if (result == SQLITE_DONE) {
+            return protocol_reply(response, CODE_EVENT_NOT_FOUND, "EVENT_NOT_FOUND", "null");
+        }
+        /* The event exists, so the user owns it or has already joined. */
+        if (result == SQLITE_ROW) {
+            return protocol_reply(response, CODE_ALREADY_JOINED, "ALREADY_JOINED", "null");
+        }
+    }
+    if (result != SQLITE_OK) {
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+    }
+
+    char data_json[80];
+    if (request_id == 0) {
+        snprintf(data_json, sizeof(data_json), "{\"eventId\":%lld,\"status\":\"JOINED\"}",
+                 (long long)event_id);
+        return protocol_reply(response, CODE_OK, "JOINED", data_json);
+    }
+    response->notify_event = "JOIN_REQUEST_RECEIVED";
+    response->notify_id = request_id;
+    snprintf(data_json, sizeof(data_json), "{\"joinRequestId\":%lld,\"status\":\"PENDING\"}",
+             (long long)request_id);
+    return protocol_reply(response, CODE_OK, "JOIN_REQUEST_CREATED", data_json);
+}
+
+/* Only the event owner can accept or reject a pending join request. */
+static int respond_join_request(const Session *session, sqlite3 *db, const cJSON *data,
+                                Response *response)
+{
+    sqlite3_int64 request_id;
+    const cJSON *decision = cJSON_GetObjectItemCaseSensitive(data, "decision");
+    if (cJSON_GetArraySize(data) != 2 ||
+        read_id(data, "joinRequestId", &request_id) == 0 ||
+        cJSON_IsString(decision) == 0 ||
+        (strcmp(decision->valuestring, "ACCEPT") != 0 &&
+         strcmp(decision->valuestring, "REJECT") != 0)) {
+        return protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");
+    }
+    if (session->user_id == -1) {
+        return protocol_reply(response, CODE_NOT_LOGGED_IN, "NOT_LOGGED_IN", "null");
+    }
+
+    int accepted = strcmp(decision->valuestring, "ACCEPT") == 0;
+    int result = database_respond_join_request(db, request_id, session->user_id,
+                                               accepted ? "ACCEPTED" : "REJECTED");
+    if (result == SQLITE_DONE) {
+        /* Nothing was changed; find out why. */
+        sqlite3_int64 owner_id;
+        result = database_get_join_request_owner(db, request_id, &owner_id);
+        if (result == SQLITE_DONE) {
+            return protocol_reply(response, CODE_JOIN_REQUEST_NOT_FOUND,
+                                  "JOIN_REQUEST_NOT_FOUND", "null");
+        }
+        if (result == SQLITE_ROW && owner_id != session->user_id) {
+            return protocol_reply(response, CODE_NOT_EVENT_OWNER, "NOT_EVENT_OWNER", "null");
+        }
+        if (result == SQLITE_ROW) {
+            return protocol_reply(response, CODE_REQUEST_ALREADY_HANDLED,
+                                  "REQUEST_ALREADY_HANDLED", "null");
+        }
+    }
+    if (result != SQLITE_OK) {
+        return protocol_reply(response, CODE_INTERNAL_ERROR, "INTERNAL_SERVER_ERROR", "null");
+    }
+    response->notify_event = accepted ? "JOIN_REQUEST_ACCEPTED" : "JOIN_REQUEST_REJECTED";
+    response->notify_id = request_id;
+    if (accepted) {
+        return protocol_reply(response, CODE_OK, "JOIN_REQUEST_ACCEPTED",
+                              "{\"status\":\"ACCEPTED\"}");
+    }
+    return protocol_reply(response, CODE_OK, "JOIN_REQUEST_REJECTED",
                           "{\"status\":\"REJECTED\"}");
 }
 
@@ -789,6 +924,12 @@ int protocol_process(Session *session, sqlite3 *db, const char *request,
         result = invite_to_event(session, db, data, response);
     } else if (strcmp(response->request_command, "RESPOND_EVENT_INVITE") == 0) {
         result = respond_event_invite(session, db, data, response);
+    } else if (strcmp(response->request_command, "REQUEST_JOIN_EVENT") == 0) {
+        result = request_join_event(session, db, data, response);
+    } else if (strcmp(response->request_command, "RESPOND_JOIN_REQUEST") == 0) {
+        result = respond_join_request(session, db, data, response);
+    } else if (strcmp(response->request_command, "GET_PENDING") == 0) {
+        result = get_pending(session, db, data, response);
     } else {
         strcpy(response->request_command, "-");
         result = protocol_reply(response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null");

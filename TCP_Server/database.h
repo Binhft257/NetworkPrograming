@@ -43,10 +43,21 @@ int database_delete_event(sqlite3 *db, sqlite3_int64 event_id, sqlite3_int64 use
 /* On SQLITE_OK, caller deletes the JSON array. */
 int database_list_friends(sqlite3 *db, sqlite3_int64 user_id, cJSON **friends);
 
+/* type is "FRIEND", "EVENT_INVITE" or "JOIN_REQUEST".
+ * On SQLITE_OK, caller deletes the JSON array. */
+int database_list_pending(sqlite3 *db, sqlite3_int64 user_id, const char *type,
+                          cJSON **items);
+
+/* event is a NOTIFICATION name and id the row it is about. SQLITE_ROW: recipient_id
+ * is filled and the caller deletes data. SQLITE_DONE: the row no longer exists. */
+int database_get_notification(sqlite3 *db, const char *event, sqlite3_int64 id,
+                              sqlite3_int64 *recipient_id, cJSON **data);
+
 /* SQLITE_ROW: the account exists. SQLITE_DONE: it does not. */
 int database_user_exists(sqlite3 *db, sqlite3_int64 user_id);
 
-/* SQLITE_OK: friendship removed. SQLITE_DONE: the two users are not friends. */
+/* Also rejects event invitations still pending between the two users.
+ * SQLITE_OK: friendship removed. SQLITE_DONE: the two users are not friends. */
 int database_remove_friend(sqlite3 *db, sqlite3_int64 user_id, sqlite3_int64 friend_id);
 
 /* SQLITE_OK: request_id receives the new ID. SQLITE_DONE: already friends.
@@ -75,7 +86,8 @@ int database_is_participant(sqlite3 *db, sqlite3_int64 event_id, sqlite3_int64 u
 int database_create_invitation(sqlite3 *db, sqlite3_int64 event_id, sqlite3_int64 sender_id,
                                sqlite3_int64 receiver_id, sqlite3_int64 *invitation_id);
 
-/* status is "ACCEPTED" or "REJECTED"; accepting also adds the participant.
+/* status is "ACCEPTED" or "REJECTED"; accepting also adds the participant
+ * and accepts that user's pending join request for the same event.
  * SQLITE_DONE: no pending invitation with this ID was sent to user_id. */
 int database_respond_invitation(sqlite3 *db, sqlite3_int64 invitation_id,
                                 sqlite3_int64 user_id, const char *status);
@@ -84,7 +96,24 @@ int database_respond_invitation(sqlite3 *db, sqlite3_int64 invitation_id,
 int database_get_invitation_receiver(sqlite3 *db, sqlite3_int64 invitation_id,
                                      sqlite3_int64 *receiver_id);
 
-/* A NULL text keeps the old value. SQLITE_OK: updated.
+/* SQLITE_OK: request_id receives the new ID, or 0 if the event is PUBLIC and the
+ * user has joined immediately. SQLITE_DONE: the event does not exist, or the user
+ * owns it or has already joined. SQLITE_CONSTRAINT_UNIQUE: a request is already pending. */
+int database_request_join(sqlite3 *db, sqlite3_int64 event_id, sqlite3_int64 user_id,
+                          sqlite3_int64 *request_id);
+
+/* status is "ACCEPTED" or "REJECTED"; accepting also adds the participant
+ * and accepts that user's pending invitation to the same event.
+ * SQLITE_DONE: no pending request with this ID belongs to an event of owner_id. */
+int database_respond_join_request(sqlite3 *db, sqlite3_int64 request_id,
+                                  sqlite3_int64 owner_id, const char *status);
+
+/* SQLITE_ROW: owner_id receives the event owner. SQLITE_DONE: the request does not exist. */
+int database_get_join_request_owner(sqlite3 *db, sqlite3_int64 request_id,
+                                    sqlite3_int64 *owner_id);
+
+/* A NULL text keeps the old value. Changing visibility to PUBLIC also accepts
+ * every pending join request of the event. SQLITE_OK: updated.
  * SQLITE_DONE: the event does not exist or user_id is not its owner. */
 int database_update_event(sqlite3 *db, sqlite3_int64 event_id, sqlite3_int64 user_id,
                           const char *title, const char *start_at, const char *location,

@@ -1,5 +1,6 @@
 #include "app.h"
 #include "events.h"
+#include "friends.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -49,6 +50,7 @@ static void reset_account(App *app)
     gtk_entry_set_text(GTK_ENTRY(app->password_entry), "");
     gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(app->notification_view)), "", -1);
     events_reset(app);
+    friends_reset(app);
 }
 
 static void on_network_state(Network *network, gboolean connected,
@@ -63,18 +65,46 @@ static void on_network_state(Network *network, gboolean connected,
     update_controls(app);
 }
 
-/* Khanh can add notification-specific updates here without opening another socket. */
-static void handle_notification(App *app, const cJSON *message)
+static const char *notification_field(const cJSON *data, const char *name)
+{
+    const cJSON *field = cJSON_GetObjectItemCaseSensitive(data, name);
+    return cJSON_IsString(field) ? field->valuestring : "?";
+}
+
+/* Turn a NOTIFICATION into a sentence. The caller frees the result. */
+static gchar *notification_text(const cJSON *message)
 {
     const cJSON *event = cJSON_GetObjectItemCaseSensitive(message, "event");
-    const char *text = "Có thông báo mới từ máy chủ.";
-    if (cJSON_IsString(event)) {
-        if (strcmp(event->valuestring, "FRIEND_REQUEST_RECEIVED") == 0) {
-            text = "Bạn nhận được lời mời kết bạn mới.";
-        } else if (strcmp(event->valuestring, "FRIEND_REQUEST_ACCEPTED") == 0) {
-            text = "Lời mời kết bạn đã được chấp nhận.";
-        }
+    const cJSON *data = cJSON_GetObjectItemCaseSensitive(message, "data");
+    const char *name = notification_field(data, "username");
+    const char *title = notification_field(data, "title");
+    const char *kind = cJSON_IsString(event) ? event->valuestring : "";
+
+    if (strcmp(kind, "FRIEND_REQUEST_RECEIVED") == 0) {
+        return g_strdup_printf("%s gửi cho bạn lời mời kết bạn. Xem ở tab Lời mời & yêu cầu.", name);
+    } else if (strcmp(kind, "FRIEND_REQUEST_ACCEPTED") == 0) {
+        return g_strdup_printf("%s đã chấp nhận lời mời kết bạn của bạn.", name);
+    } else if (strcmp(kind, "FRIEND_REQUEST_REJECTED") == 0) {
+        return g_strdup_printf("%s đã từ chối lời mời kết bạn của bạn.", name);
+    } else if (strcmp(kind, "EVENT_INVITE_RECEIVED") == 0) {
+        return g_strdup_printf("%s mời bạn tham gia \"%s\". Xem ở tab Lời mời & yêu cầu.", name, title);
+    } else if (strcmp(kind, "EVENT_INVITE_ACCEPTED") == 0) {
+        return g_strdup_printf("%s đã nhận lời tham gia \"%s\".", name, title);
+    } else if (strcmp(kind, "EVENT_INVITE_REJECTED") == 0) {
+        return g_strdup_printf("%s đã từ chối lời mời tham gia \"%s\".", name, title);
+    } else if (strcmp(kind, "JOIN_REQUEST_RECEIVED") == 0) {
+        return g_strdup_printf("%s xin tham gia \"%s\". Xem ở tab Lời mời & yêu cầu.", name, title);
+    } else if (strcmp(kind, "JOIN_REQUEST_ACCEPTED") == 0) {
+        return g_strdup_printf("%s đã cho bạn tham gia \"%s\".", name, title);
+    } else if (strcmp(kind, "JOIN_REQUEST_REJECTED") == 0) {
+        return g_strdup_printf("%s đã từ chối yêu cầu tham gia \"%s\" của bạn.", name, title);
     }
+    return g_strdup("Có thông báo mới từ máy chủ.");
+}
+
+static void handle_notification(App *app, const cJSON *message)
+{
+    gchar *text = notification_text(message);
     GDateTime *now = g_date_time_new_now_local();
     gchar *time = g_date_time_format(now, "%H:%M:%S");
     gchar *line = g_strdup_printf("[%s] %s\n", time, text);
@@ -84,6 +114,7 @@ static void handle_notification(App *app, const cJSON *message)
     gtk_text_buffer_insert(buffer, &end, line, -1);
     g_free(line);
     g_free(time);
+    g_free(text);
     g_date_time_unref(now);
 }
 
@@ -94,8 +125,24 @@ static const char *error_message(int code)
     case 411: return "Bạn cần đăng nhập trước khi thực hiện thao tác này.";
     case 412: return "Tên tài khoản hoặc mật khẩu không đúng.";
     case 434: return "Kết nối này đã đăng nhập. Hãy đăng xuất trước.";
+    case 431: return "Bạn không phải chủ sự kiện này.";
+    case 432: return "Lời mời kết bạn này không gửi cho bạn.";
+    case 433: return "Lời mời tham gia này không gửi cho bạn.";
     case 441: return "Không tìm thấy sự kiện này. Hãy tải lại danh sách.";
+    case 442: return "Không tìm thấy tài khoản này.";
+    case 443: return "Không tìm thấy lời mời kết bạn. Hãy tải lại danh sách.";
+    case 444: return "Không tìm thấy lời mời tham gia. Hãy tải lại danh sách.";
+    case 445: return "Không tìm thấy yêu cầu tham gia. Hãy tải lại danh sách.";
     case 490: return "Tên tài khoản đã được sử dụng. Hãy chọn tên khác.";
+    case 491: return "Hai người đã là bạn bè.";
+    case 492: return "Đã có lời mời kết bạn đang chờ giữa hai người.";
+    case 493: return "Không thể kết bạn với chính mình.";
+    case 494: return "Yêu cầu này đã được xử lý rồi. Hãy tải lại danh sách.";
+    case 495: return "Hai người chưa là bạn bè.";
+    case 496: return "Người này đã được mời và đang chờ trả lời.";
+    case 497: return "Đã tham gia sự kiện này (hoặc là chủ sự kiện).";
+    case 498: return "Lời mời này đã được xử lý rồi. Hãy tải lại danh sách.";
+    case 499: return "Bạn đã xin tham gia và đang chờ chủ sự kiện duyệt.";
     case 500: return "Máy chủ gặp lỗi khi xử lý yêu cầu. Hãy thử lại.";
     default:  return "Máy chủ không thực hiện được yêu cầu.";
     }
@@ -145,7 +192,9 @@ static void on_message(Network *network, const char *command,
         app_set_status(app, "Đã đăng xuất. Bạn có thể đăng nhập tài khoản khác.", FALSE);
     } else {
         app_set_status(app, "Đã xử lý yêu cầu.", FALSE);
-        events_handle_response(app, command, message);
+        if (!events_handle_response(app, command, message)) {
+            friends_handle_response(app, command, message);
+        }
     }
     update_controls(app);
 }
@@ -318,6 +367,7 @@ static void build_window(App *app)
     GtkWidget *main_page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     app->notebook = gtk_notebook_new();
     events_build_pages(app);
+    friends_build_pages(app);
     gtk_box_pack_start(GTK_BOX(main_page), app->notebook, TRUE, TRUE, 0);
     GtkWidget *notifications = gtk_expander_new("Thông báo từ máy chủ");
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
@@ -367,5 +417,6 @@ int main(int argc, char **argv)
     gtk_main();
     network_free(app.network);
     events_free(&app);
+    friends_free(&app);
     return EXIT_SUCCESS;
 }

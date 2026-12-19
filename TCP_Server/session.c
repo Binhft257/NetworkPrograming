@@ -1,5 +1,6 @@
 #include "session.h"
 #include "protocol.h"
+#include "online.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -65,6 +66,7 @@ void session_init(Session *session, int socket_fd,
     session->socket_fd = socket_fd;
     session->address = *address;
     session->user_id = -1;
+    pthread_mutex_init(&session->send_mutex, NULL);
 }
 
 /**
@@ -106,6 +108,9 @@ int session_receive(Session *session)
 int session_send(Session *session, const char *message, size_t length)
 {
     size_t sent = 0;
+    int result = 0;
+    /* A RESPONSE and a NOTIFICATION must not be mixed on the same socket. */
+    pthread_mutex_lock(&session->send_mutex);
     while (sent < length) {
         ssize_t count = send(session->socket_fd, message + sent, length - sent, 0);
         /* EINTR: send() was interrupted by a signal; retry the unsent bytes. */
@@ -113,11 +118,13 @@ int session_send(Session *session, const char *message, size_t length)
             continue;
         }
         if (count <= 0) {
-            return -1;
+            result = -1;
+            break;
         }
         sent += (size_t)count;
     }
-    return 0;
+    pthread_mutex_unlock(&session->send_mutex);
+    return result;
 }
 
 /**
@@ -134,7 +141,7 @@ int session_process(Session *session, FILE *log_file, sqlite3 *db)
         if (session->input[i] != '\n') {
             continue;
         }
-        Response response;
+        Response response = {0};
         strcpy(response.request_command, "-");
         size_t length = i - start;
         int result;
@@ -157,6 +164,10 @@ int session_process(Session *session, FILE *log_file, sqlite3 *db)
         write_log(log_file, session, &response);
         int sent = session_send(session, response.text, response.length);
         free(response.text);
+        /* The RESPONSE goes first; then tell the other user, if there is one. */
+        if (response.notify_event != NULL) {
+            online_notify(db, response.notify_event, response.notify_id);
+        }
         if (sent < 0) {
             return -1;
         }
@@ -174,7 +185,7 @@ int session_process(Session *session, FILE *log_file, sqlite3 *db)
     /* A half-closed client may still read an error for its unfinished frame. */
     if (session->read_closed != 0 &&
         (session->input_length > 0 || session->discarding != 0)) {
-        Response response;
+        Response response = {0};
         strcpy(response.request_command, "-");
         if (protocol_reply(&response, CODE_SYNTAX_ERROR, "SYNTAX_ERROR", "null") < 0) {
             return -1;

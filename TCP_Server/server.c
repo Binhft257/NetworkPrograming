@@ -1,4 +1,5 @@
 #include "session.h"
+#include "online.h"
 #include "database.h"
 
 #include <arpa/inet.h>
@@ -11,6 +12,7 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #define BACKLOG 4096
@@ -44,7 +46,10 @@ static void *serve_client(void *argument)
         }
     }
 
+    /* Leave the online list first, so no one sends to a closed socket. */
+    online_remove(session);
     close(session->socket_fd);
+    pthread_mutex_destroy(&session->send_mutex);
     free(client);
     return NULL;
 }
@@ -177,6 +182,10 @@ int main(int argc, char *argv[])
             }
             continue;
         }
+
+        /* A client that stops reading must not block other threads forever. */
+        struct timeval send_timeout = {5, 0};
+        setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &send_timeout, sizeof(send_timeout));
 
         Client *client = malloc(sizeof(*client));
         if (client == NULL) {

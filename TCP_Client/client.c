@@ -2,6 +2,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,16 +86,83 @@ static int send_all(int socket_fd, const char *text)
     return 0;
 }
 
-/* Print one response line from the server. */
-static void print_response(int socket_fd)
+/* Read one line from the server without CRLF. Returns NULL when the server closes. */
+static char *receive_line(int socket_fd)
 {
+    size_t length = 0;
+    size_t capacity = 256;
+    char *line = malloc(capacity);
     char ch;
-    while (recv(socket_fd, &ch, 1, 0) == 1) {
-        if (ch != '\r') {
-            putchar(ch);
-        }
+    while (line != NULL && recv(socket_fd, &ch, 1, 0) == 1) {
         if (ch == '\n') {
-            break;
+            line[length] = '\0';
+            return line;
+        }
+        if (ch == '\r') {
+            continue;
+        }
+        if (length + 1 == capacity) {
+            capacity *= 2;
+            char *bigger = realloc(line, capacity);
+            if (bigger == NULL) {
+                break;
+            }
+            line = bigger;
+        }
+        line[length++] = ch;
+    }
+    free(line);
+    return NULL;
+}
+
+/* The server always writes "type" first, so the start of the line is enough. */
+static int is_notification(const char *line)
+{
+    return strncmp(line, "{\"type\":\"NOTIFICATION\"", 22) == 0;
+}
+
+/* Print lines until the RESPONSE; notifications may arrive before it. */
+static int print_response(int socket_fd)
+{
+    for (;;) {
+        char *line = receive_line(socket_fd);
+        if (line == NULL) {
+            return -1;
+        }
+        int notification = is_notification(line);
+        printf("%s%s\n", notification ? "[NOTIFICATION] " : "", line);
+        free(line);
+        if (notification == 0) {
+            return 0;
+        }
+    }
+}
+
+/* Wait for the next command, and print notifications that arrive meanwhile. */
+static int wait_for_command(int socket_fd)
+{
+    struct pollfd watched[2] = {
+        {STDIN_FILENO, POLLIN, 0},
+        {socket_fd, POLLIN, 0},
+    };
+    for (;;) {
+        if (poll(watched, 2, -1) < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return -1;
+        }
+        if (watched[0].revents != 0) {
+            return 0;                      /* the user typed something */
+        }
+        if (watched[1].revents != 0) {
+            char *line = receive_line(socket_fd);
+            if (line == NULL) {
+                return -1;                 /* the server closed the connection */
+            }
+            printf("\n[NOTIFICATION] %s\nCommand> ", line);
+            fflush(stdout);
+            free(line);
         }
     }
 }
@@ -114,7 +182,12 @@ int main(int argc, char *argv[])
 
     char *input = NULL;
     size_t capacity = 0;
-    while (read_input("Command> ", &input, &capacity) == 0) {
+    for (;;) {
+        printf("Command> ");
+        fflush(stdout);
+        if (wait_for_command(socket_fd) < 0 || read_input("", &input, &capacity) < 0) {
+            break;
+        }
         if (input[0] == '\0') {
             break;
         }
@@ -233,6 +306,24 @@ int main(int argc, char *argv[])
                 cJSON_Delete(request);
                 break;
             }
+        } else if (strcmp(input, "REQUEST_JOIN_EVENT") == 0) {
+            if (read_id_field(data, "eventId", "EventId> ", &input, &capacity) < 0) {
+                cJSON_Delete(request);
+                break;
+            }
+        } else if (strcmp(input, "RESPOND_JOIN_REQUEST") == 0) {
+            if (read_id_field(data, "joinRequestId", "JoinRequestId> ", &input, &capacity) < 0 ||
+                read_field(data, "decision", "Decision (ACCEPT/REJECT)> ",
+                           &input, &capacity) < 0) {
+                cJSON_Delete(request);
+                break;
+            }
+        } else if (strcmp(input, "GET_PENDING") == 0) {
+            if (read_field(data, "type", "Type (FRIEND/EVENT_INVITE/JOIN_REQUEST)> ",
+                           &input, &capacity) < 0) {
+                cJSON_Delete(request);
+                break;
+            }
         } else if (strcmp(input, "REMOVE_FRIEND") == 0) {
             if (read_id_field(data, "friendId", "FriendId> ", &input, &capacity) < 0) {
                 cJSON_Delete(request);
@@ -251,7 +342,10 @@ int main(int argc, char *argv[])
             fprintf(stderr, "Cannot send request\n");
             break;
         }
-        print_response(socket_fd);
+        if (print_response(socket_fd) < 0) {
+            fprintf(stderr, "Server closed the connection\n");
+            break;
+        }
     }
     free(input);
     close(socket_fd);

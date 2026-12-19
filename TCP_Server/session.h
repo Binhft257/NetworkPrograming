@@ -2,6 +2,7 @@
 #define SESSION_H
 
 #include <netinet/in.h>
+#include <pthread.h>
 #include <sqlite3.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -16,6 +17,8 @@ typedef struct Session {
     size_t input_length;
     int discarding;                    /* discard an oversized frame until LF */
     int read_closed;                   /* recv returned 0 */
+    pthread_mutex_t send_mutex;        /* one message at a time on this socket */
+    struct Session *next_online;       /* next logged-in session, see online.c */
 } Session;
 
 void session_init(Session *session, int socket_fd,
