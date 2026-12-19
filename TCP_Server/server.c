@@ -1,6 +1,6 @@
 #include "session.h"
 #include "online.h"
-#include "database.h"
+#include "database/database.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -193,13 +193,21 @@ int main(int argc, char *argv[])
             continue;
         }
         session_init(&client->session, client_fd, &address);
+        int result = pthread_mutex_init(&client->session.send_mutex, NULL);
+        if (result != 0) {
+            fprintf(stderr, "pthread_mutex_init: %s\n", strerror(result));
+            close(client_fd);
+            free(client);
+            continue;
+        }
         client->log_file = log_file;
         client->db = db;
 
         pthread_t thread;
-        int result = pthread_create(&thread, &thread_attributes, serve_client, client);
+        result = pthread_create(&thread, &thread_attributes, serve_client, client);
         if (result != 0) {
             fprintf(stderr, "pthread_create: %s\n", strerror(result));
+            pthread_mutex_destroy(&client->session.send_mutex);
             close(client_fd);
             free(client);
         }

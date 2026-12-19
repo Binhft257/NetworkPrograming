@@ -1,5 +1,5 @@
 #include "session.h"
-#include "protocol.h"
+#include "protocol/protocol.h"
 #include "online.h"
 
 #include <arpa/inet.h>
@@ -66,7 +66,6 @@ void session_init(Session *session, int socket_fd,
     session->socket_fd = socket_fd;
     session->address = *address;
     session->user_id = -1;
-    pthread_mutex_init(&session->send_mutex, NULL);
 }
 
 /**

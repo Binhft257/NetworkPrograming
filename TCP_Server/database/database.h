@@ -1,6 +1,7 @@
 #ifndef DATABASE_H
 #define DATABASE_H
 
+#include <pthread.h>
 #include <sqlite3.h>
 #include "cJSON.h"
 
@@ -38,7 +39,8 @@ int database_list_events(sqlite3 *db, const char *visibility, cJSON **events);
 /* SQLITE_ROW: caller deletes the JSON object. SQLITE_DONE: event does not exist. */
 int database_get_event(sqlite3 *db, sqlite3_int64 event_id, cJSON **event);
 
-int database_delete_event(sqlite3 *db, sqlite3_int64 event_id, sqlite3_int64 user_id); // delete event if the owner matches, returns SQLITE_OK on success, SQLITE_DONE if not found or not owner, or another SQLite error code.
+/* SQLITE_DONE if absent or owned by someone else. */
+int database_delete_event(sqlite3 *db, sqlite3_int64 event_id, sqlite3_int64 user_id);
 
 /* On SQLITE_OK, caller deletes the JSON array. */
 int database_list_friends(sqlite3 *db, sqlite3_int64 user_id, cJSON **friends);
@@ -52,6 +54,8 @@ int database_list_pending(sqlite3 *db, sqlite3_int64 user_id, const char *type,
  * is filled and the caller deletes data. SQLITE_DONE: the row no longer exists. */
 int database_get_notification(sqlite3 *db, const char *event, sqlite3_int64 id,
                               sqlite3_int64 *recipient_id, cJSON **data);
+
+int database_get_user_id(sqlite3 *db, const char *username, sqlite3_int64 *user_id);
 
 /* SQLITE_ROW: the account exists. SQLITE_DONE: it does not. */
 int database_user_exists(sqlite3 *db, sqlite3_int64 user_id);
@@ -118,5 +122,15 @@ int database_get_join_request_owner(sqlite3 *db, sqlite3_int64 request_id,
 int database_update_event(sqlite3 *db, sqlite3_int64 event_id, sqlite3_int64 user_id,
                           const char *title, const char *start_at, const char *location,
                           const char *visibility, const char *description);
+
+/* Shared by the database modules. */
+extern pthread_mutex_t database_mutex;
+int query_id(sqlite3 *db, const char *sql, sqlite3_int64 id, sqlite3_int64 *value);
+int query_user_list(sqlite3 *db, const char *sql, sqlite3_int64 user_id, cJSON **items);
+
+/* Both writes run inside the caller's transaction with database_mutex held. */
+int update_request_status(sqlite3 *db, const char *sql, sqlite3_int64 request_id,
+                          sqlite3_int64 user_id, const char *status);
+int insert_from_id(sqlite3 *db, const char *sql, sqlite3_int64 id);
 
 #endif
