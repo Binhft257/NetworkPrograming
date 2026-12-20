@@ -129,8 +129,19 @@ static gboolean on_writable(gint fd, GIOCondition condition, gpointer user_data)
         }
         connected(network);
     }
-    if (generation == network->generation && network->connected &&
-        flush_output(network) && network->output->len > 0) {
+    if (generation != network->generation) {
+        return G_SOURCE_REMOVE;
+    }
+
+    if (!network->connected) {
+        return G_SOURCE_REMOVE;
+    }
+
+    if (!flush_output(network)) {
+        return G_SOURCE_REMOVE;
+    }
+
+    if (network->output->len > 0) {
         watch_writable(network);
     }
     return G_SOURCE_REMOVE;
