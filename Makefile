@@ -11,7 +11,7 @@ HEADERS = TCP_Server/session.h TCP_Server/online.h \
 GUI_SOURCES = TCP_Client/gui.c TCP_Client/network.c TCP_Client/events.c TCP_Client/friends.c third_party/cjson/cJSON.c
 GUI_HEADERS = TCP_Client/app.h TCP_Client/network.h TCP_Client/events.h TCP_Client/friends.h third_party/cjson/cJSON.h
 
-all: server client client_gui
+all: server client_gui
 
 # Install missing development libraries on Ubuntu before building the server.
 dependencies:
@@ -23,9 +23,6 @@ dependencies:
 server: $(SOURCES) $(HEADERS) | dependencies
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -o $@ $(SOURCES) $(LDLIBS)
 
-client: TCP_Client/client.c third_party/cjson/cJSON.c third_party/cjson/cJSON.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ TCP_Client/client.c third_party/cjson/cJSON.c -lm
-
 gui-dependencies:
 	@if ! pkg-config --exists gtk+-3.0 2>/dev/null; then \
 		sudo apt-get update && \
@@ -36,6 +33,6 @@ client_gui: $(GUI_SOURCES) $(GUI_HEADERS) | gui-dependencies
 	$(CC) $(CPPFLAGS) $(CFLAGS) $$(pkg-config --cflags gtk+-3.0) -o $@ $(GUI_SOURCES) $$(pkg-config --libs gtk+-3.0) -lm
 
 clean:
-	rm -f server client client_gui
+	rm -f server client_gui
 
 .PHONY: all dependencies gui-dependencies clean
