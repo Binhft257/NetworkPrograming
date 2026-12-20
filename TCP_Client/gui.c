@@ -51,7 +51,7 @@ static void close_form(GtkWidget *widget, App *app)
 GtkWidget *form(App *app, const char *title, const char *action, GCallback callback)
 {
     app->dialog = gtk_dialog_new_with_buttons(title, GTK_WINDOW(app->window),
-        GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, "Đóng", GTK_RESPONSE_CANCEL, NULL);
+        GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, "Close", GTK_RESPONSE_CANCEL, NULL);
     if (action) {
         gtk_dialog_add_button(GTK_DIALOG(app->dialog), action, GTK_RESPONSE_ACCEPT);
     }
@@ -86,7 +86,7 @@ void make_list(App *app, int tab, GtkWidget *box, const char *heading)
     GtkWidget *tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(store));
     g_object_unref(store);
     app->trees[tab] = tree;
-    const char *titles[] = {"ID", heading, "Loại"};
+    const char *titles[] = {"ID", heading, "Visibility"};
     for (int i = 0; i < (tab == EVENTS ? 3 : 2); i++) {
         GtkCellRenderer *cell = gtk_cell_renderer_text_new();
         GtkTreeViewColumn *col = gtk_tree_view_column_new_with_attributes(titles[i], cell, "text", i, NULL);
@@ -150,8 +150,8 @@ static void controls(App *app)
     gboolean logged = app->user_id > 0;
     gtk_widget_set_visible(app->connection_inputs, !logged);
     gtk_widget_set_sensitive(app->connection_inputs, !connected && !busy);
-    gtk_button_set_label(GTK_BUTTON(app->connect_button), connected ? "Ngắt kết nối" :
-                         busy ? "Huỷ kết nối" : "Kết nối");
+    gtk_button_set_label(GTK_BUTTON(app->connect_button), connected ? "Disconnect" :
+                         busy ? "Cancel connection" : "Connect");
     gtk_widget_set_visible(app->auth_form, !logged);
     gtk_widget_set_sensitive(app->auth_form, connected && !busy);
     gtk_widget_set_visible(app->account, logged);
@@ -234,30 +234,30 @@ static void on_network_state(Network *network, gboolean connected, const char *m
 static const char *error_message(int code)
 {
     switch (code) {
-    case 400: return "Dữ liệu yêu cầu chưa hợp lệ. Hãy kiểm tra thông tin đã nhập.";
-    case 411: return "Bạn cần đăng nhập trước khi thực hiện thao tác này.";
-    case 412: return "Tên tài khoản hoặc mật khẩu không đúng.";
-    case 434: return "Kết nối này đã đăng nhập. Hãy đăng xuất trước.";
-    case 431: return "Bạn không phải chủ sự kiện này.";
-    case 432: return "Lời mời kết bạn này không gửi cho bạn.";
-    case 433: return "Lời mời tham gia này không gửi cho bạn.";
-    case 441: return "Không tìm thấy sự kiện này. Hãy tải lại danh sách.";
-    case 442: return "Không tìm thấy tài khoản này.";
-    case 443: return "Không tìm thấy lời mời kết bạn. Hãy tải lại danh sách.";
-    case 444: return "Không tìm thấy lời mời tham gia. Hãy tải lại danh sách.";
-    case 445: return "Không tìm thấy yêu cầu tham gia. Hãy tải lại danh sách.";
-    case 490: return "Tên tài khoản đã được sử dụng. Hãy chọn tên khác.";
-    case 491: return "Hai người đã là bạn bè.";
-    case 492: return "Đã có lời mời kết bạn đang chờ giữa hai người.";
-    case 493: return "Không thể kết bạn với chính mình.";
-    case 494: return "Yêu cầu này đã được xử lý rồi. Hãy tải lại danh sách.";
-    case 495: return "Hai người chưa là bạn bè.";
-    case 496: return "Người này đã được mời và đang chờ trả lời.";
-    case 497: return "Đã tham gia sự kiện này (hoặc là chủ sự kiện).";
-    case 498: return "Lời mời này đã được xử lý rồi. Hãy tải lại danh sách.";
-    case 499: return "Bạn đã xin tham gia và đang chờ chủ sự kiện duyệt.";
-    case 500: return "Máy chủ gặp lỗi khi xử lý yêu cầu. Hãy thử lại.";
-    default:  return "Máy chủ không thực hiện được yêu cầu.";
+    case 400: return "Invalid request. Check your input.";
+    case 411: return "Log in first.";
+    case 412: return "Incorrect username or password.";
+    case 434: return "You are already logged in. Log out first.";
+    case 431: return "You do not own this event.";
+    case 432: return "This friend request is for someone else.";
+    case 433: return "This event invitation is for someone else.";
+    case 441: return "Event not found. Refresh the list.";
+    case 442: return "User not found.";
+    case 443: return "Friend request not found. Refresh the list.";
+    case 444: return "Event invitation not found. Refresh the list.";
+    case 445: return "Join request not found. Refresh the list.";
+    case 490: return "Username already taken. Choose another one.";
+    case 491: return "You are already friends.";
+    case 492: return "A friend request is already pending between you.";
+    case 493: return "You cannot send yourself a friend request.";
+    case 494: return "This request has already been handled. Refresh the list.";
+    case 495: return "You are not friends.";
+    case 496: return "This user already has a pending invitation.";
+    case 497: return "The event owner and existing participants cannot join again.";
+    case 498: return "This invitation has already been handled. Refresh the list.";
+    case 499: return "Your request to join this event is still pending.";
+    case 500: return "Server error. Please try again.";
+    default:  return "The server could not process the request.";
     }
 }
 
@@ -275,8 +275,8 @@ static void on_message(Network *network, const char *command, const cJSON *messa
     if (code != 200) {
         if (code == 411) reset_account(app);
         const char *reason = code == 412 && !strcmp(command, "CHANGE_PASSWORD")
-            ? "Mật khẩu hiện tại không đúng." : error_message(code);
-        gchar *line = g_strdup_printf("%d %s  •  %s", code, result, reason);
+            ? "Incorrect current password." : error_message(code);
+        gchar *line = g_strdup_printf("%d %s  -  %s", code, result, reason);
         status(app, line);
         g_free(line);
     } else if (!strcmp(command, "LIST_EVENTS")) {
@@ -304,7 +304,7 @@ static void on_message(Network *network, const char *command, const cJSON *messa
             refresh(app);
         } else if (!strcmp(command, "REGISTER")) {
             gtk_entry_set_text(GTK_ENTRY(app->password_entry), "");
-            status(app, "200 USER_CREATED  •  Nhập lại mật khẩu để đăng nhập.");
+            status(app, "200 USER_CREATED  -  Enter your password again to log in.");
         } else if (!strcmp(command, "LOGOUT")) {
             reset_account(app);
         } else if (!strcmp(command, "SEND_FRIEND_REQUEST")) {
@@ -333,7 +333,7 @@ static void on_auth(GtkWidget *button, App *app)
     const char *name = gtk_entry_get_text(GTK_ENTRY(app->username_entry));
     const char *pass = gtk_entry_get_text(GTK_ENTRY(app->password_entry));
     if (!name[strspn(name, " \t\r\n")] || !*pass) {
-        status(app, "Hãy nhập tên tài khoản và mật khẩu.");
+        status(app, "Enter your username and password.");
         return;
     }
     cJSON *data = cJSON_CreateObject();
@@ -348,7 +348,7 @@ static void save_password(GtkWidget *dialog, int choice, App *app)
         const char *old = gtk_entry_get_text(GTK_ENTRY(app->old_password));
         const char *next = gtk_entry_get_text(GTK_ENTRY(app->new_password));
         if (!*old || !*next) {
-            gtk_label_set_text(GTK_LABEL(app->form_error), "Nhập cả mật khẩu hiện tại và mật khẩu mới.");
+            gtk_label_set_text(GTK_LABEL(app->form_error), "Enter both your current and new passwords.");
             gtk_widget_grab_focus(*old ? app->new_password : app->old_password);
             return;
         }
@@ -366,9 +366,9 @@ static void account_action(GtkWidget *widget, App *app)
         send_request(app, "LOGOUT", cJSON_CreateObject());
         return;
     }
-    GtkWidget *grid = form(app, "Đổi mật khẩu", "Lưu", G_CALLBACK(save_password));
-    app->old_password = field(grid, 0, "Mật khẩu hiện tại", gtk_entry_new());
-    app->new_password = field(grid, 1, "Mật khẩu mới", gtk_entry_new());
+    GtkWidget *grid = form(app, "Change password", "Save", G_CALLBACK(save_password));
+    app->old_password = field(grid, 0, "Current password", gtk_entry_new());
+    app->new_password = field(grid, 1, "New password", gtk_entry_new());
     gtk_entry_set_visibility(GTK_ENTRY(app->old_password), FALSE);
     gtk_entry_set_visibility(GTK_ENTRY(app->new_password), FALSE);
     gtk_widget_show_all(app->dialog);
@@ -389,7 +389,7 @@ static void on_connect_clicked(GtkButton *button, gpointer user_data)
 static void build_window(App *app)
 {
     app->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(app->window), "Quản lý sự kiện");
+    gtk_window_set_title(GTK_WINDOW(app->window), "Event Manager");
     gtk_window_set_default_size(GTK_WINDOW(app->window), 640, 460);
     g_signal_connect(app->window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
@@ -405,26 +405,26 @@ static void build_window(App *app)
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(app->port_spin), 5500);
     gtk_container_add(GTK_CONTAINER(app->connection_inputs), app->ip_entry);
     gtk_container_add(GTK_CONTAINER(app->connection_inputs), app->port_spin);
-    app->connect_button = button(top, "Kết nối", "connect", G_CALLBACK(on_connect_clicked), app);
+    app->connect_button = button(top, "Connect", "connect", G_CALLBACK(on_connect_clicked), app);
     app->account = row(top);
     app->account_label = gtk_label_new("");
     gtk_label_set_ellipsize(GTK_LABEL(app->account_label), PANGO_ELLIPSIZE_END);
     gtk_label_set_max_width_chars(GTK_LABEL(app->account_label), 14);
     gtk_container_add(GTK_CONTAINER(app->account), app->account_label);
-    button(app->account, "Đổi mật khẩu", "CHANGE_PASSWORD", G_CALLBACK(account_action), app);
-    button(app->account, "Đăng xuất", "LOGOUT", G_CALLBACK(account_action), app);
+    button(app->account, "Change password", "CHANGE_PASSWORD", G_CALLBACK(account_action), app);
+    button(app->account, "Log out", "LOGOUT", G_CALLBACK(account_action), app);
 
     app->auth_form = new_grid();
     gtk_widget_set_halign(app->auth_form, GTK_ALIGN_CENTER);
     gtk_widget_set_valign(app->auth_form, GTK_ALIGN_CENTER);
     gtk_box_pack_start(GTK_BOX(root), app->auth_form, TRUE, TRUE, 0);
-    app->username_entry = field(app->auth_form, 0, "Tên tài khoản", gtk_entry_new());
-    app->password_entry = field(app->auth_form, 1, "Mật khẩu", gtk_entry_new());
+    app->username_entry = field(app->auth_form, 0, "Username", gtk_entry_new());
+    app->password_entry = field(app->auth_form, 1, "Password", gtk_entry_new());
     gtk_entry_set_visibility(GTK_ENTRY(app->password_entry), FALSE);
     GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_grid_attach(GTK_GRID(app->auth_form), actions, 1, 2, 1, 1);
-    button(actions, "Đăng nhập", "LOGIN", G_CALLBACK(on_auth), app);
-    button(actions, "Đăng ký", "REGISTER", G_CALLBACK(on_auth), app);
+    button(actions, "Log in", "LOGIN", G_CALLBACK(on_auth), app);
+    button(actions, "Register", "REGISTER", G_CALLBACK(on_auth), app);
 
     app->notebook = gtk_notebook_new();
     build_events(app);
@@ -432,7 +432,7 @@ static void build_window(App *app)
     gtk_box_pack_start(GTK_BOX(root), app->notebook, TRUE, TRUE, 0);
     g_signal_connect_after(app->notebook, "switch-page", G_CALLBACK(switch_tab), app);
     app->notification = gtk_label_new("");
-    app->status_label = gtk_label_new("Chưa kết nối máy chủ.");
+    app->status_label = gtk_label_new("Not connected to the server.");
     gtk_label_set_xalign(GTK_LABEL(app->notification), 0);
     gtk_label_set_xalign(GTK_LABEL(app->status_label), 0);
     gtk_label_set_max_width_chars(GTK_LABEL(app->notification), 45);
@@ -446,6 +446,9 @@ static void build_window(App *app)
 
 int main(int argc, char **argv)
 {
+    /* Keep GTK menus and calendar labels in English with UTF-8 input. */
+    g_setenv("LC_ALL", "C.UTF-8", TRUE);
+    g_setenv("LANGUAGE", "en", TRUE);
     gtk_init(&argc, &argv);
     int port = 5500;
     if (argc != 1 && argc != 3) {

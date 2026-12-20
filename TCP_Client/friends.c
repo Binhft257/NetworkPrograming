@@ -3,9 +3,9 @@
 static const struct {
     const char *type, *label, *id, *command;
 } requests[] = {
-    {"FRIEND", "Kết bạn", "friendRequestId", "RESPOND_FRIEND_REQUEST"},
-    {"EVENT_INVITE", "Mời tham gia sự kiện", "invitationId", "RESPOND_EVENT_INVITE"},
-    {"JOIN_REQUEST", "Xin vào sự kiện của tôi", "joinRequestId", "RESPOND_JOIN_REQUEST"}
+    {"FRIEND", "Friend requests", "friendRequestId", "RESPOND_FRIEND_REQUEST"},
+    {"EVENT_INVITE", "Event invitations", "invitationId", "RESPOND_EVENT_INVITE"},
+    {"JOIN_REQUEST", "Requests to join my events", "joinRequestId", "RESPOND_JOIN_REQUEST"}
 };
 
 void notify_user(App *app, const cJSON *message)
@@ -14,17 +14,17 @@ void notify_user(App *app, const cJSON *message)
     const cJSON *data = cJSON_GetObjectItemCaseSensitive(message, "data");
     const char *name = get_text(data, "username");
     const char *title = get_text(data, "title");
-    const char *action = "có cập nhật mới";
-    if (!strcmp(event, "FRIEND_REQUEST_RECEIVED")) action = "muốn kết bạn với bạn";
-    if (!strcmp(event, "FRIEND_REQUEST_ACCEPTED")) action = "đã đồng ý kết bạn";
-    if (!strcmp(event, "FRIEND_REQUEST_REJECTED")) action = "đã từ chối kết bạn";
-    if (!strcmp(event, "EVENT_INVITE_RECEIVED")) action = "mời bạn tham gia";
-    if (!strcmp(event, "EVENT_INVITE_ACCEPTED")) action = "đã nhận lời tham gia";
-    if (!strcmp(event, "EVENT_INVITE_REJECTED")) action = "đã từ chối lời mời tham gia";
-    if (!strcmp(event, "JOIN_REQUEST_RECEIVED")) action = "xin tham gia";
-    if (!strcmp(event, "JOIN_REQUEST_ACCEPTED")) action = "đã duyệt cho bạn tham gia";
-    if (!strcmp(event, "JOIN_REQUEST_REJECTED")) action = "đã từ chối yêu cầu tham gia";
-    gchar *line = g_strdup_printf("Thông báo  •  %s %s %s", name, action, title);
+    const char *action = "has an update";
+    if (!strcmp(event, "FRIEND_REQUEST_RECEIVED")) action = "sent you a friend request";
+    if (!strcmp(event, "FRIEND_REQUEST_ACCEPTED")) action = "accepted your friend request";
+    if (!strcmp(event, "FRIEND_REQUEST_REJECTED")) action = "declined your friend request";
+    if (!strcmp(event, "EVENT_INVITE_RECEIVED")) action = "invited you to";
+    if (!strcmp(event, "EVENT_INVITE_ACCEPTED")) action = "accepted your invitation to";
+    if (!strcmp(event, "EVENT_INVITE_REJECTED")) action = "declined your invitation to";
+    if (!strcmp(event, "JOIN_REQUEST_RECEIVED")) action = "asked to join";
+    if (!strcmp(event, "JOIN_REQUEST_ACCEPTED")) action = "approved your request to join";
+    if (!strcmp(event, "JOIN_REQUEST_REJECTED")) action = "declined your request to join";
+    gchar *line = g_strdup_printf("Notification  -  %s %s %s", name, action, title);
     gtk_label_set_text(GTK_LABEL(app->notification), line);
     gtk_widget_set_tooltip_text(app->notification, line);
     g_free(line);
@@ -63,7 +63,7 @@ static void friend_action(GtkWidget *button, App *app)
     if (!strcmp(command, "SEND_FRIEND_REQUEST")) {
         const char *name = gtk_entry_get_text(GTK_ENTRY(app->friend_name));
         if (!name[strspn(name, " \r\n\t")]) {
-            status(app, "Nhập tên tài khoản muốn kết bạn.");
+            status(app, "Enter the username of the person you want to add.");
             return;
         }
         cJSON *data = cJSON_CreateObject();
@@ -75,18 +75,18 @@ static void friend_action(GtkWidget *button, App *app)
     GtkTreeModel *model;
     GtkTreeSelection *selection = gtk_tree_view_get_selection(GTK_TREE_VIEW(app->trees[FRIENDS]));
     if (!gtk_tree_selection_get_selected(selection, &model, &iter)) {
-        status(app, "Chọn một người trong danh sách bạn bè.");
+        status(app, "Select a friend from the list.");
         return;
     }
     /* The list can refresh while the confirmation dialog is open. */
     gchar *name;
     gtk_tree_model_get(model, &iter, 0, &app->remove_id, 1, &name, -1);
-    GtkWidget *grid = form(app, "Hủy kết bạn", "Hủy kết bạn", G_CALLBACK(confirm_remove));
+    GtkWidget *grid = form(app, "Remove friend", "Remove friend", G_CALLBACK(confirm_remove));
     gtk_container_set_border_width(GTK_CONTAINER(app->dialog), 10);
     gtk_container_set_border_width(GTK_CONTAINER(grid), 6);
     gtk_widget_set_halign(grid, GTK_ALIGN_CENTER);
     gtk_widget_set_no_show_all(app->form_error, TRUE);
-    gchar *text = g_strdup_printf("Bạn muốn hủy kết bạn với %s?", name);
+    gchar *text = g_strdup_printf("Remove %s from your friends list?", name);
     GtkWidget *label = gtk_label_new(text);
     gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
     gtk_label_set_line_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD_CHAR);
@@ -109,7 +109,7 @@ static void answer(GtkWidget *button, App *app)
 {
     gint64 id = selected_id(app, PENDING);
     if (!id) {
-        status(app, "Chọn lời mời hoặc yêu cầu cần trả lời.");
+        status(app, "Select an invitation or request first.");
         return;
     }
     int index = gtk_combo_box_get_active(GTK_COMBO_BOX(app->pending_type));
@@ -141,10 +141,10 @@ void show_pending(App *app, const cJSON *items)
         const char *title = get_text(item, "title");
         gchar *text;
         if (index == 0) {
-            text = g_strdup_printf("%s muốn kết bạn", name);
+            text = g_strdup_printf("%s sent you a friend request", name);
         } else {
             text = g_strdup_printf("%s %s %s (#%lld)", name,
-                index == 1 ? "mời bạn tham gia" : "xin tham gia", title,
+                index == 1 ? "invited you to" : "asked to join", title,
                 (long long)get_id(item, "eventId"));
         }
         gint64 id = get_id(item, requests[index].id);
@@ -167,17 +167,17 @@ static void change_type(GtkComboBox *combo, App *app)
 
 void build_friends(App *app)
 {
-    GtkWidget *friends = page(app, "Bạn bè");
+    GtkWidget *friends = page(app, "Friends");
     GtkWidget *bar = row(friends);
     app->friend_name = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(app->friend_name), "Tên tài khoản");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(app->friend_name), "Username");
     gtk_container_add(GTK_CONTAINER(bar), app->friend_name);
-    button(bar, "Gửi lời mời kết bạn", "SEND_FRIEND_REQUEST", G_CALLBACK(friend_action), app);
-    button(bar, "Tải lại", "LIST_FRIENDS", G_CALLBACK(on_refresh), app);
-    make_list(app, FRIENDS, friends, "Tên tài khoản");
-    button(row(friends), "Hủy kết bạn", "REMOVE_FRIEND", G_CALLBACK(friend_action), app);
+    button(bar, "Send friend request", "SEND_FRIEND_REQUEST", G_CALLBACK(friend_action), app);
+    button(bar, "Refresh", "LIST_FRIENDS", G_CALLBACK(on_refresh), app);
+    make_list(app, FRIENDS, friends, "Username");
+    button(row(friends), "Remove friend", "REMOVE_FRIEND", G_CALLBACK(friend_action), app);
 
-    GtkWidget *pending = page(app, "Lời mời và yêu cầu");
+    GtkWidget *pending = page(app, "Invitations and requests");
     bar = row(pending);
     app->pending_type = gtk_combo_box_text_new();
     for (size_t i = 0; i < G_N_ELEMENTS(requests); i++) {
@@ -185,10 +185,10 @@ void build_friends(App *app)
     }
     gtk_combo_box_set_active(GTK_COMBO_BOX(app->pending_type), 0);
     gtk_container_add(GTK_CONTAINER(bar), app->pending_type);
-    button(bar, "Tải lại", "GET_PENDING", G_CALLBACK(on_refresh), app);
-    make_list(app, PENDING, pending, "Nội dung");
+    button(bar, "Refresh", "GET_PENDING", G_CALLBACK(on_refresh), app);
+    make_list(app, PENDING, pending, "Details");
     g_signal_connect(app->pending_type, "changed", G_CALLBACK(change_type), app);
     bar = row(pending);
-    button(bar, "Chấp nhận", "ACCEPT", G_CALLBACK(answer), app);
-    button(bar, "Từ chối", "REJECT", G_CALLBACK(answer), app);
+    button(bar, "Accept", "ACCEPT", G_CALLBACK(answer), app);
+    button(bar, "Decline", "REJECT", G_CALLBACK(answer), app);
 }

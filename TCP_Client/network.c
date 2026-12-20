@@ -86,7 +86,7 @@ static void connected(Network *network)
     network->connected = TRUE;
     network->read_source = g_unix_fd_add(network->socket_fd,
         G_IO_IN | G_IO_ERR | G_IO_HUP | G_IO_NVAL, on_readable, network);
-    report_state(network, "Đã kết nối máy chủ.");
+    report_state(network, "Connected to the server.");
 }
 
 /* Nonblocking send may stop halfway; the writable watch resumes it later. */
@@ -103,7 +103,7 @@ static gboolean flush_output(Network *network)
             return TRUE;
         }
         if (count <= 0) {
-            connection_error(network, "Không gửi được yêu cầu. Kết nối đã đóng.");
+            connection_error(network, "Could not send the request. Connection closed.");
             return FALSE;
         }
         network->sent += (size_t)count;
@@ -124,7 +124,7 @@ static gboolean on_writable(gint fd, GIOCondition condition, gpointer user_data)
         socklen_t length = sizeof(error);
         if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) < 0 || error != 0 ||
             (condition & G_IO_NVAL) != 0) {
-            connection_error(network, "Không kết nối được máy chủ. Kiểm tra IP, cổng và server.");
+            connection_error(network, "Could not connect. Check the IP address, port and server.");
             return G_SOURCE_REMOVE;
         }
         connected(network);
@@ -141,7 +141,7 @@ static gboolean dispatch_message(Network *network, cJSON *message)
 {
     const cJSON *type = cJSON_GetObjectItemCaseSensitive(message, "type");
     if (cJSON_IsObject(message) == 0 || cJSON_IsString(type) == 0) {
-        connection_error(network, "Phản hồi từ máy chủ không đúng định dạng.");
+        connection_error(network, "Invalid server response format.");
         return FALSE;
     }
     if (strcmp(type->valuestring, "NOTIFICATION") == 0) {
@@ -157,7 +157,7 @@ static gboolean dispatch_message(Network *network, cJSON *message)
         }
         g_free(command);
     } else {
-        connection_error(network, "Nhận được phản hồi không khớp yêu cầu đang chờ.");
+        connection_error(network, "The response did not match the pending request.");
         return FALSE;
     }
     return TRUE;
@@ -170,7 +170,7 @@ static gboolean process_input(Network *network)
     while ((newline = memchr(network->input->str, '\n', network->input->len)) != NULL) {
         size_t length = (size_t)(newline - network->input->str);
         if (length == 0 || network->input->str[length - 1] != '\r') {
-            connection_error(network, "Phản hồi từ máy chủ thiếu dấu kết thúc CRLF.");
+            connection_error(network, "The server message is missing its CRLF terminator.");
             return FALSE;
         }
         const char *end = NULL;
@@ -184,7 +184,7 @@ static gboolean process_input(Network *network)
         g_string_erase(network->input, 0, (gssize)length + 1);
         if (!valid) {
             cJSON_Delete(message);
-            connection_error(network, "Máy chủ trả về JSON không hợp lệ.");
+            connection_error(network, "The server returned invalid JSON.");
             return FALSE;
         }
         gboolean handled = dispatch_message(network, message);
@@ -220,7 +220,7 @@ static gboolean on_readable(gint fd, GIOCondition condition, gpointer user_data)
         }
     }
     connection_error(network, network->input->len == 0 ?
-        "Máy chủ đã đóng kết nối." : "Kết nối đóng khi phản hồi chưa đầy đủ.");
+        "The server closed the connection." : "The connection closed before the full response arrived.");
     return G_SOURCE_REMOVE;
 }
 
@@ -228,7 +228,7 @@ static gboolean on_connect_timeout(gpointer user_data)
 {
     Network *network = user_data;
     network->connect_timeout = 0;
-    connection_error(network, "Kết nối quá 10 giây. Kiểm tra IP, cổng và server.");
+    connection_error(network, "Connection timed out after 10 seconds. Check the IP address, port and server.");
     return G_SOURCE_REMOVE;
 }
 
@@ -259,19 +259,19 @@ void network_connect(Network *network, const char *ipv4, int port)
     struct sockaddr_in address = {0};
     address.sin_family = AF_INET;
     if (port < 1 || port > 65535 || inet_pton(AF_INET, ipv4, &address.sin_addr) != 1) {
-        report_state(network, "Địa chỉ IPv4 hoặc cổng không hợp lệ.");
+        report_state(network, "Invalid IPv4 address or port.");
         return;
     }
     address.sin_port = htons((unsigned short)port);
     network->socket_fd = socket(AF_INET, SOCK_STREAM, 0);
     int flags = network->socket_fd < 0 ? -1 : fcntl(network->socket_fd, F_GETFL, 0);
     if (flags < 0 || fcntl(network->socket_fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-        connection_error(network, "Không tạo được kết nối TCP.");
+        connection_error(network, "Could not create the TCP socket.");
         return;
     }
     network->connecting = TRUE;
     guint generation = network->generation;
-    report_state(network, "Đang kết nối máy chủ...");
+    report_state(network, "Connecting to the server...");
     if (generation != network->generation) {
         return;
     }
@@ -282,14 +282,14 @@ void network_connect(Network *network, const char *ipv4, int port)
         watch_writable(network);
         network->connect_timeout = g_timeout_add_seconds(10, on_connect_timeout, network);
     } else {
-        connection_error(network, "Không kết nối được máy chủ. Kiểm tra IP, cổng và server.");
+        connection_error(network, "Could not connect. Check the IP address, port and server.");
     }
 }
 
 void network_disconnect(Network *network)
 {
     reset_connection(network);
-    report_state(network, "Đã ngắt kết nối.");
+    report_state(network, "Disconnected from the server.");
 }
 
 gboolean network_is_connected(const Network *network)
@@ -306,7 +306,7 @@ gboolean network_send(Network *network, const char *command, const cJSON *data)
 {
     if (!network->connected || network_is_busy(network)) {
         report_state(network, network->connected ?
-            "Đang chờ phản hồi từ máy chủ." : "Chưa kết nối máy chủ.");
+            "Waiting for the server to respond." : "Not connected to the server.");
         return FALSE;
     }
     cJSON *request = cJSON_CreateObject();
@@ -316,18 +316,18 @@ gboolean network_send(Network *network, const char *command, const cJSON *data)
         cJSON_AddItemToObject(request, "data", data_copy) == 0) {
         cJSON_Delete(data_copy);
         cJSON_Delete(request);
-        report_state(network, "Không tạo được yêu cầu.");
+        report_state(network, "Could not create the request.");
         return FALSE;
     }
     char *text = cJSON_PrintUnformatted(request);
     cJSON_Delete(request);
     if (text == NULL) {
-        report_state(network, "Không tạo được yêu cầu.");
+        report_state(network, "Could not create the request.");
         return FALSE;
     }
     if (strlen(text) + 2 > REQUEST_CAPACITY) {
         free(text);
-        report_state(network, "Yêu cầu quá dài (tối đa 4096 byte). Hãy rút ngắn nội dung.");
+        report_state(network, "Request exceeds 4096 bytes. Shorten your input.");
         return FALSE;
     }
     network->pending_command = g_strdup(command);

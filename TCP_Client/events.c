@@ -3,7 +3,7 @@
 
 static const char *visibility(const cJSON *event)
 {
-    return !strcmp(get_text(event, "visibility"), "PUBLIC") ? "Công khai" : "Riêng tư";
+    return !strcmp(get_text(event, "visibility"), "PUBLIC") ? "Public" : "Private";
 }
 
 void load_events(App *app)
@@ -35,7 +35,7 @@ static void save_event(GtkWidget *dialog, int choice, App *app)
     const char *title = gtk_entry_get_text(GTK_ENTRY(app->title));
     const char *place = gtk_entry_get_text(GTK_ENTRY(app->location));
     if (!title[strspn(title, " \t\r\n")] || !place[strspn(place, " \t\r\n")]) {
-        gtk_label_set_text(GTK_LABEL(app->form_error), "Hãy nhập tên sự kiện và địa điểm");
+        gtk_label_set_text(GTK_LABEL(app->form_error), "Enter an event name and location.");
         return;
     }
 
@@ -64,7 +64,7 @@ static void save_event(GtkWidget *dialog, int choice, App *app)
     g_free(description);
     if (!cJSON_GetArraySize(data)) {
         cJSON_Delete(data);
-        gtk_label_set_text(GTK_LABEL(app->form_error), "Chưa có thay đổi để lưu");
+        gtk_label_set_text(GTK_LABEL(app->form_error), "No changes to save.");
         return;
     }
     if (app->original) cJSON_AddNumberToObject(data, "eventId", get_id(app->original, "eventId"));
@@ -89,7 +89,7 @@ static void event_form(App *app, const cJSON *event)
     unsigned year, month, day, hour, minute;
     if (strlen(time) != 25 || sscanf(time, "%4u-%2u-%2uT%2u:%2u",
         &year, &month, &day, &hour, &minute) != 5) {
-        status(app, "Thời gian sự kiện không hợp lệ.");
+        status(app, "Invalid event time.");
         g_free(time);
         return;
     }
@@ -97,19 +97,19 @@ static void event_form(App *app, const cJSON *event)
         app->original = cJSON_Duplicate(event, TRUE);
         if (!app->original) {
             g_free(time);
-            status(app, "Không đủ bộ nhớ để sửa sự kiện.");
+            status(app, "Not enough memory to edit the event.");
             return;
         }
     }
-    GtkWidget *grid = form(app, event ? "Sửa sự kiện" : "Tạo sự kiện", "Lưu", G_CALLBACK(save_event));
-    app->title = field(grid, 0, "Tên sự kiện", gtk_entry_new());
-    app->location = field(grid, 1, "Địa điểm", gtk_entry_new());
+    GtkWidget *grid = form(app, event ? "Edit event" : "Create event", "Save", G_CALLBACK(save_event));
+    app->title = field(grid, 0, "Event name", gtk_entry_new());
+    app->location = field(grid, 1, "Location", gtk_entry_new());
     gtk_entry_set_text(GTK_ENTRY(app->title), get_text(event, "title"));
     gtk_entry_set_text(GTK_ENTRY(app->location), get_text(event, "location"));
-    app->calendar = field(grid, 2, "Ngày", gtk_calendar_new());
+    app->calendar = field(grid, 2, "Date", gtk_calendar_new());
     gtk_calendar_select_month(GTK_CALENDAR(app->calendar), month - 1, year);
     gtk_calendar_select_day(GTK_CALENDAR(app->calendar), day);
-    GtkWidget *clock = field(grid, 3, "Giờ", gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6));
+    GtkWidget *clock = field(grid, 3, "Time", gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6));
     app->hour = gtk_spin_button_new_with_range(0, 23, 1);
     app->minute = gtk_spin_button_new_with_range(0, 59, 1);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(app->hour), hour);
@@ -119,11 +119,11 @@ static void event_form(App *app, const cJSON *event)
     gtk_container_add(GTK_CONTAINER(clock), app->minute);
     gtk_container_add(GTK_CONTAINER(clock), gtk_label_new(time + 19));
     g_free(time);
-    app->visibility = field(grid, 4, "Loại", gtk_combo_box_text_new());
-    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->visibility), "PUBLIC", "Công khai");
-    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->visibility), "PRIVATE", "Riêng tư");
+    app->visibility = field(grid, 4, "Visibility", gtk_combo_box_text_new());
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->visibility), "PUBLIC", "Public");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->visibility), "PRIVATE", "Private");
     gtk_combo_box_set_active_id(GTK_COMBO_BOX(app->visibility), event ? get_text(event, "visibility") : "PUBLIC");
-    GtkWidget *scroll = field(grid, 5, "Mô tả", gtk_scrolled_window_new(NULL, NULL));
+    GtkWidget *scroll = field(grid, 5, "Description", gtk_scrolled_window_new(NULL, NULL));
     gtk_widget_set_size_request(scroll, 300, 70);
     app->description = gtk_text_view_new();
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(app->description), GTK_WRAP_WORD_CHAR);
@@ -144,15 +144,15 @@ void show_event(App *app, const cJSON *event)
 {
     if (app->editing) {
         if (get_id(event, "ownerId") != app->user_id) {
-            status(app, "Chỉ chủ sự kiện được sửa.");
+            status(app, "Only the event owner can edit this event.");
             return;
         }
         event_form(app, event);
         return;
     }
-    GtkWidget *grid = form(app, "Chi tiết sự kiện", NULL, G_CALLBACK(close_details));
-    gchar *text = g_strdup_printf("#%lld  %s\nNgười tạo: %s (#%lld)\nThời gian: %s\n"
-        "Địa điểm: %s\nLoại: %s\n\n%s", (long long)get_id(event, "eventId"),
+    GtkWidget *grid = form(app, "Event details", NULL, G_CALLBACK(close_details));
+    gchar *text = g_strdup_printf("#%lld  %s\nCreated by: %s (#%lld)\nTime: %s\n"
+        "Location: %s\nVisibility: %s\n\n%s", (long long)get_id(event, "eventId"),
         get_text(event, "title"), get_text(event, "ownerUsername"), (long long)get_id(event, "ownerId"),
         get_text(event, "startAt"), get_text(event, "location"), visibility(event), get_text(event, "description"));
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
@@ -194,11 +194,11 @@ void show_invite(App *app)
     GtkTreeModel *friends = GTK_TREE_MODEL(list_store(app, FRIENDS));
     GtkTreeIter iter;
     if (!gtk_tree_model_get_iter_first(friends, &iter)) {
-        status(app, "Bạn chưa có bạn bè để mời.");
+        status(app, "You have no friends to invite.");
         return;
     }
-    GtkWidget *grid = form(app, "Mời tham gia sự kiện", "Gửi lời mời", G_CALLBACK(confirm_action));
-    app->invitee = field(grid, 0, "Bạn bè", gtk_combo_box_new_with_model(friends));
+    GtkWidget *grid = form(app, "Invite a friend", "Send invitation", G_CALLBACK(confirm_action));
+    app->invitee = field(grid, 0, "Friend", gtk_combo_box_new_with_model(friends));
     GtkCellRenderer *cell = gtk_cell_renderer_text_new();
     gtk_cell_layout_pack_start(GTK_CELL_LAYOUT(app->invitee), cell, TRUE);
     gtk_cell_layout_set_attributes(GTK_CELL_LAYOUT(app->invitee), cell, "text", 1, NULL);
@@ -215,7 +215,7 @@ static void event_action(GtkWidget *widget, App *app)
     }
     gint64 id = selected_id(app, EVENTS);
     if (!id) {
-        status(app, "Chọn một sự kiện trong danh sách.");
+        status(app, "Select an event from the list.");
         return;
     }
     if (!strcmp(command, "INVITE_TO_EVENT")) {
@@ -224,8 +224,8 @@ static void event_action(GtkWidget *widget, App *app)
     } else if (!strcmp(command, "DELETE_EVENT")) {
         app->event_id = id;
         app->invitee = NULL;
-        GtkWidget *grid = form(app, "Xóa sự kiện", "Xóa", G_CALLBACK(confirm_action));
-        gchar *text = g_strdup_printf("Xóa sự kiện #%lld? Không thể hoàn tác.", (long long)app->event_id);
+        GtkWidget *grid = form(app, "Delete event", "Delete", G_CALLBACK(confirm_action));
+        gchar *text = g_strdup_printf("Delete event #%lld? This cannot be undone.", (long long)app->event_id);
         gtk_container_add(GTK_CONTAINER(grid), gtk_label_new(text));
         g_free(text);
         gtk_widget_show_all(app->dialog);
@@ -239,22 +239,22 @@ static void event_action(GtkWidget *widget, App *app)
 
 void build_events(App *app)
 {
-    GtkWidget *events = page(app, "Sự kiện");
+    GtkWidget *events = page(app, "Events");
     GtkWidget *bar = row(events);
     app->filter = gtk_combo_box_text_new();
-    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->filter), "ALL", "Tất cả sự kiện");
-    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->filter), "PUBLIC", "Công khai");
-    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->filter), "PRIVATE", "Riêng tư");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->filter), "ALL", "All events");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->filter), "PUBLIC", "Public");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->filter), "PRIVATE", "Private");
     gtk_combo_box_set_active(GTK_COMBO_BOX(app->filter), 0);
     gtk_container_add(GTK_CONTAINER(bar), app->filter);
     g_signal_connect(app->filter, "changed", G_CALLBACK(on_refresh), app);
-    button(bar, "Tải lại", "LIST_EVENTS", G_CALLBACK(on_refresh), app);
-    button(bar, "Tạo sự kiện", "CREATE_EVENT", G_CALLBACK(event_action), app);
-    make_list(app, EVENTS, events, "Tên sự kiện");
+    button(bar, "Refresh", "LIST_EVENTS", G_CALLBACK(on_refresh), app);
+    button(bar, "Create event", "CREATE_EVENT", G_CALLBACK(event_action), app);
+    make_list(app, EVENTS, events, "Event name");
     bar = row(events);
-    button(bar, "Chi tiết", "GET_EVENT", G_CALLBACK(event_action), app);
-    button(bar, "Tham gia", "REQUEST_JOIN_EVENT", G_CALLBACK(event_action), app);
-    button(bar, "Mời bạn bè", "INVITE_TO_EVENT", G_CALLBACK(event_action), app);
-    button(bar, "Sửa", "UPDATE_EVENT", G_CALLBACK(event_action), app);
-    button(bar, "Xóa", "DELETE_EVENT", G_CALLBACK(event_action), app);
+    button(bar, "Details", "GET_EVENT", G_CALLBACK(event_action), app);
+    button(bar, "Join", "REQUEST_JOIN_EVENT", G_CALLBACK(event_action), app);
+    button(bar, "Invite friends", "INVITE_TO_EVENT", G_CALLBACK(event_action), app);
+    button(bar, "Edit", "UPDATE_EVENT", G_CALLBACK(event_action), app);
+    button(bar, "Delete", "DELETE_EVENT", G_CALLBACK(event_action), app);
 }
