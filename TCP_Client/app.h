@@ -11,7 +11,7 @@ typedef struct {
     Network *network;
     GtkWidget *window, *connection_inputs, *ip_entry, *port_spin, *connect_button;
     GtkWidget *auth_form, *username_entry, *password_entry, *account, *account_label;
-    GtkWidget *notebook, *trees[PAGE_COUNT], *status_label, *notification, *count;
+    GtkWidget *notebook, *trees[PAGE_COUNT], *status_label, *notification;
     GtkWidget *filter, *friend_name, *pending_type;
     GtkWidget *form_error, *dialog, *old_password, *new_password, *invitee;
     GtkWidget *title, *location, *calendar, *hour, *minute, *visibility, *description;

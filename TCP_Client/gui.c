@@ -161,7 +161,7 @@ static void controls(App *app)
     if (app->dialog) {
         gtk_dialog_set_response_sensitive(GTK_DIALOG(app->dialog), GTK_RESPONSE_ACCEPT, !busy);
     }
-    gtk_widget_set_visible(gtk_widget_get_parent(app->notification), logged);
+    gtk_widget_set_visible(app->notification, logged);
 }
 
 /* Takes ownership of data. Network keeps its own copy. */
@@ -200,7 +200,6 @@ static void switch_tab(GtkNotebook *notebook, GtkWidget *child, guint index, App
     (void)notebook;
     (void)child;
     (void)index;
-    gtk_label_set_text(GTK_LABEL(app->count), "");
     if (app->user_id > 0) status(app, "");
     refresh(app);
 }
@@ -212,7 +211,6 @@ static void reset_account(App *app)
     app->event_id = 0;
     app->reset_filter = FALSE;
     gtk_widget_set_tooltip_text(app->notification, NULL);
-    gtk_label_set_text(GTK_LABEL(app->count), "");
     app->editing = app->inviting = app->refresh_needed = FALSE;
     if (app->dialog) gtk_widget_destroy(app->dialog);
     gtk_entry_set_text(GTK_ENTRY(app->password_entry), "");
@@ -325,12 +323,6 @@ static void on_message(Network *network, const char *command, const cJSON *messa
         }
     }
     app->reset_filter = FALSE;
-    if (code == 200 && !app->inviting &&
-        (!strcmp(command, "LIST_FRIENDS") || !strcmp(command, "GET_PENDING"))) {
-        gchar *count = g_strdup_printf("200 %s  •  %d mục", result, cJSON_GetArraySize(data));
-        gtk_label_set_text(GTK_LABEL(app->count), count);
-        g_free(count);
-    }
     app->inviting = app->editing = FALSE;
     if (app->refresh_needed) refresh(app);
     controls(app);
@@ -439,7 +431,6 @@ static void build_window(App *app)
     build_friends(app);
     gtk_box_pack_start(GTK_BOX(root), app->notebook, TRUE, TRUE, 0);
     g_signal_connect_after(app->notebook, "switch-page", G_CALLBACK(switch_tab), app);
-    app->count = gtk_label_new("");
     app->notification = gtk_label_new("");
     app->status_label = gtk_label_new("Chưa kết nối máy chủ.");
     gtk_label_set_xalign(GTK_LABEL(app->notification), 0);
@@ -447,9 +438,7 @@ static void build_window(App *app)
     gtk_label_set_max_width_chars(GTK_LABEL(app->notification), 45);
     gtk_label_set_ellipsize(GTK_LABEL(app->notification), PANGO_ELLIPSIZE_END);
     gtk_label_set_line_wrap(GTK_LABEL(app->status_label), TRUE);
-    GtkWidget *info = row(root);
-    gtk_box_pack_start(GTK_BOX(info), app->notification, TRUE, TRUE, 0);
-    gtk_container_add(GTK_CONTAINER(info), app->count);
+    gtk_box_pack_start(GTK_BOX(root), app->notification, FALSE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(root), app->status_label, FALSE, FALSE, 0);
     gtk_widget_show_all(app->window);
     controls(app);
